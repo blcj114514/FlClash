@@ -43,6 +43,36 @@ Map<String, String> _bindgenEnvironment(BuildInput input) {
     return const {};
   }
   final llvmRoot = File.fromUri(compiler).parent.parent;
+  final envLibclang = Platform.environment['LIBCLANG_PATH'];
+  if (envLibclang != null && envLibclang.isNotEmpty) {
+    final clangRoot = Directory(
+      '${llvmRoot.path}${Platform.pathSeparator}lib${Platform.pathSeparator}clang',
+    );
+    String? builtinInclude;
+    if (clangRoot.existsSync()) {
+      for (final entity in clangRoot.listSync().whereType<Directory>()) {
+        final inc = Directory('${entity.path}${Platform.pathSeparator}include');
+        if (inc.existsSync()) {
+          builtinInclude = inc.path.replaceAll('\\', '/');
+          break;
+        }
+      }
+    }
+    final sysroot = '${llvmRoot.path}/sysroot'.replaceAll('\\', '/');
+    final targetTriple = rustTargetTriple(input.config.code);
+    final envKey =
+        'BINDGEN_EXTRA_CLANG_ARGS_${targetTriple.replaceAll('-', '_')}';
+    final args = [
+      '--sysroot=$sysroot',
+      '-I$sysroot/usr/include/$targetTriple',
+      if (builtinInclude != null) '-isystem',
+      if (builtinInclude != null) builtinInclude,
+    ].join(' ');
+    return {
+      'LIBCLANG_PATH': envLibclang,
+      envKey: args,
+    };
+  }
   for (final name in const ['lib', 'lib64']) {
     final directory = Directory(
       '${llvmRoot.path}${Platform.pathSeparator}$name',

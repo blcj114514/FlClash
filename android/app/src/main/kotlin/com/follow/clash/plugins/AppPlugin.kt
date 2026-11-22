@@ -338,6 +338,23 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 }
             }
 
+            "updateIpInsightWidget" -> {
+                val score = call.argument<Int>("score") ?: -1
+                val grade = call.argument<String>("grade") ?: ""
+                val ip = call.argument<String>("ip") ?: ""
+                val meta = call.argument<String>("meta") ?: ""
+                val aiSummary = call.argument<String>("aiSummary") ?: ""
+                com.follow.clash.widget.IpInsightWidgetProvider.updateFromFlutter(
+                    context = GlobalState.application,
+                    score = score,
+                    grade = grade,
+                    ip = ip,
+                    meta = meta,
+                    aiSummary = aiSummary,
+                )
+                result.success(true)
+            }
+
             else -> {
                 result.notImplemented()
             }

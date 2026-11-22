@@ -14,8 +14,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'card.dart';
 
 /// Native FlClash Dashboard widget presenting multi-source IP quality score,
-/// IP attributes (Residential/Business/IDC, Native/Broadcast), and grouped
-/// AI/Streaming/General tool unlock summaries.
+/// IP attributes (Residential/Business/IDC, Native/Broadcast), Leak/Link status,
+/// AI Guard status, and grouped AI/Streaming/General tool unlock summaries.
 class IpInsightCard extends ConsumerStatefulWidget {
   const IpInsightCard({super.key});
 
@@ -58,7 +58,11 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
     final report = insight.report;
 
     final anyAiLoading = ToolCategory.ai.targets.any(serviceState.isLoading);
-    final loading = insight.isEvaluating || anyAiLoading;
+    final loading =
+        insight.isEvaluating ||
+        insight.isCheckingLeak ||
+        insight.isCheckingLink ||
+        anyAiLoading;
 
     final chip = report != null
         ? DashboardChip(
@@ -91,7 +95,7 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
             title: strings.cardTitle,
             chevron: mobile,
             trailing: [
-              if (chip != null) chip,
+              ?chip,
               if (!mobile)
                 Transform.translate(
                   offset: const Offset(8, 0),
@@ -147,6 +151,8 @@ class _IpInsightSummary extends StatelessWidget {
     final strings = IpInsightStrings.of(context);
     final scheme = context.colorScheme;
     final report = insight.report;
+    final leak = insight.leakReport;
+    final link = insight.linkReport;
     final gaugeSize = mobile ? 66.0 : (compact ? 54.0 : 62.0);
 
     final aiStats = _categoryStats(serviceState, ToolCategory.ai);
@@ -176,7 +182,7 @@ class _IpInsightSummary extends StatelessWidget {
                 children: [
                   if (report != null)
                     Wrap(
-                      spacing: 6,
+                      spacing: 5,
                       runSpacing: 4,
                       children: [
                         _MiniAttributePill(
@@ -195,7 +201,30 @@ class _IpInsightSummary extends StatelessWidget {
                                 ? scheme.success
                                 : scheme.warning,
                           ),
+                        if (leak != null)
+                          _MiniAttributePill(
+                            label: strings.leakLevelLabel(leak.level),
+                            accent: leak.level == LeakRiskLevel.safe
+                                ? scheme.success
+                                : leak.level == LeakRiskLevel.leak
+                                ? scheme.error
+                                : scheme.warning,
+                          ),
+                        if (link?.avgMs != null)
+                          _MiniAttributePill(
+                            label:
+                                '${link!.avgMs}ms · ${link.lossPercent.toStringAsFixed(0)}%',
+                            accent: link.lossPercent > 0
+                                ? scheme.error
+                                : scheme.primary,
+                          ),
                       ],
+                    )
+                  else if (insight.pausedForCellular)
+                    Text(
+                      strings.cellularPaused,
+                      maxLines: 2,
+                      style: DashboardText.label(context),
                     )
                   else
                     SkeletonText(
@@ -249,6 +278,7 @@ class _IpInsightSummary extends StatelessWidget {
 
   String _subtitleOf(IpInsightStrings strings, IpInsightReport? report) {
     if (report == null) {
+      if (insight.pausedForCellular) return strings.cellularPaused;
       return insight.isEvaluating ? strings.checking : strings.waitingOutbound;
     }
     final parts = <String>[

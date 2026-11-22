@@ -1,7 +1,14 @@
+export 'ai_guard.dart';
+export 'batch_scanner.dart';
 export 'evaluator.dart';
+export 'history_store.dart';
 export 'ip_insight_sheet.dart';
 export 'l10n.dart';
+export 'leak_check.dart';
+export 'link_health.dart';
 export 'models.dart';
 export 'provider.dart';
+export 'report_exporter.dart';
 export 'score_gauge.dart';
 export 'scoring.dart';
+export 'settings.dart';

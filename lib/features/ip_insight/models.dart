@@ -1,7 +1,7 @@
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:flutter/foundation.dart';
 
-/// Built-in zero-key IP intelligence & risk evaluation sources.
+/// Built-in zero-key IP intelligence sources + optional BYOK premium sources.
 enum IpInsightSource {
   ipPure('IPPure', 'ippure.com', 1.3),
   proxyCheck('ProxyCheck', 'proxycheck.io', 1.2),
@@ -9,13 +9,21 @@ enum IpInsightSource {
   ipQuery('IPQuery', 'ipquery.io', 0.9),
   scamalytics('Scamalytics', 'scamalytics.com', 1.3),
   ipApiCom('IP-API', 'ip-api.com', 0.8),
-  ipApiIs('ipapi.is', 'ipapi.is', 1.0);
+  ipApiIs('ipapi.is', 'ipapi.is', 1.0),
+  abuseIpDb('AbuseIPDB', 'abuseipdb.com', 1.4, requiresKey: true),
+  ipqs('IPQualityScore', 'ipqualityscore.com', 1.4, requiresKey: true);
 
-  const IpInsightSource(this.label, this.domain, this.weight);
+  const IpInsightSource(
+    this.label,
+    this.domain,
+    this.weight, {
+    this.requiresKey = false,
+  });
 
   final String label;
   final String domain;
   final double weight;
+  final bool requiresKey;
 }
 
 /// Network / ASN classification of an IP address.

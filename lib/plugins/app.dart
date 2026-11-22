@@ -356,6 +356,26 @@ class App {
     });
   }
 
+  Future<bool?> updateIpInsightWidget({
+    required int score,
+    required String grade,
+    required String ip,
+    required String meta,
+    required String aiSummary,
+  }) async {
+    try {
+      return await methodChannel.invokeMethod<bool>('updateIpInsightWidget', {
+        'score': score,
+        'grade': grade,
+        'ip': ip,
+        'meta': meta,
+        'aiSummary': aiSummary,
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<AppExitInfo?> getLastExitInfo() async {
     try {
       final raw = await methodChannel

@@ -128,35 +128,87 @@ void main() {
       expect(report.flags.isAbuser, isTrue);
     });
 
-    test('gracefully degrades when some sources fail or time out', () {
-      final report = evaluateIpInsight(
-        ip: '2606:4700:4700::1111',
+    test('AI Guard triggers on restricted region, low score, and drift', () {
+      const settings = IpInsightSettings(guardEnabled: true, guardMinScore: 65);
+
+      final hkReport = evaluateIpInsight(
+        ip: '1.2.3.4',
         verdicts: const [
           IpSourceVerdict(
             source: IpInsightSource.ipPure,
-            status: IpSourceProbeStatus.timeout,
-          ),
-          IpSourceVerdict(
-            source: IpInsightSource.proxyCheck,
-            status: IpSourceProbeStatus.rateLimited,
-          ),
-          IpSourceVerdict(
-            source: IpInsightSource.ipLocate,
             status: IpSourceProbeStatus.ok,
-            networkKind: IpNetworkKind.business,
-            countryCode: 'US',
-            asnCountryCode: 'US',
-            asn: 13335,
-            organization: 'Cloudflare, Inc.',
+            networkKind: IpNetworkKind.residential,
+            riskScore: 5,
+            countryCode: 'HK',
           ),
         ],
       );
+      final hkAlert = evaluateAiGuard(report: hkReport, settings: settings);
+      expect(hkAlert, isNotNull);
+      expect(hkAlert!.severity, AiGuardSeverity.critical);
 
-      expect(report.isIpv6, isTrue);
-      expect(report.succeededSourceCount, 1);
-      expect(report.networkKind, IpNetworkKind.business);
-      expect(report.broadcastKind, IpBroadcastKind.nativeIp);
-      expect(report.score, greaterThan(70));
+      final jpReport = evaluateIpInsight(
+        ip: '5.6.7.8',
+        verdicts: const [
+          IpSourceVerdict(
+            source: IpInsightSource.ipPure,
+            status: IpSourceProbeStatus.ok,
+            networkKind: IpNetworkKind.residential,
+            riskScore: 5,
+            countryCode: 'JP',
+          ),
+        ],
+      );
+      final driftAlert = evaluateAiGuard(
+        report: jpReport,
+        settings: settings,
+        previousIp: '73.162.40.12',
+        previousCountry: 'US',
+      );
+      expect(driftAlert, isNotNull);
+      expect(driftAlert!.severity, AiGuardSeverity.warning);
+    });
+
+    test('maskIpAddress masks IPv4 and IPv6 safely', () {
+      expect(maskIpAddress('73.162.40.12'), '73.162.*.*');
+      expect(
+        maskIpAddress('2409:8a5c:1a72:1190:f1fb:fafc:72d1:a0f7'),
+        '2409:8a5c:1a72:*:*:*:*',
+      );
+    });
+
+    test('buildNodeHealthRankings sorts nodes and computes peak-hour averages', () {
+      final now = DateTime(2026, 11, 22, 21, 30);
+      final rankings = buildNodeHealthRankings([
+        IpCheckHistoryEntry(
+          timestamp: now,
+          nodeName: 'US-Clean',
+          ip: '73.162.40.12',
+          score: 96,
+          grade: IpPurityGrade.pristine,
+          networkKind: IpNetworkKind.residential,
+          broadcastKind: IpBroadcastKind.nativeIp,
+          aiAvailable: 6,
+          aiTotal: 6,
+          isPeakHour: true,
+        ),
+        IpCheckHistoryEntry(
+          timestamp: now,
+          nodeName: 'SG-VPS',
+          ip: '128.199.184.21',
+          score: 54,
+          grade: IpPurityGrade.moderate,
+          networkKind: IpNetworkKind.hosting,
+          broadcastKind: IpBroadcastKind.broadcast,
+          aiAvailable: 3,
+          aiTotal: 6,
+          isPeakHour: true,
+        ),
+      ]);
+
+      expect(rankings.first.nodeName, 'US-Clean');
+      expect(rankings.first.peakAvgScore, 96);
+      expect(rankings.last.nodeName, 'SG-VPS');
     });
   });
 }

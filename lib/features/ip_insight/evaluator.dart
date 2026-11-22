@@ -6,8 +6,10 @@ import 'package:dio/dio.dart';
 
 import 'models.dart';
 import 'scoring.dart';
+import 'settings.dart';
 
-/// Parallel zero-key multi-source IP quality evaluator with in-memory TTL cache.
+/// Parallel multi-source IP quality evaluator (7 zero-key + optional BYOK)
+/// with in-memory TTL cache and custom HTTP probe runner.
 class IpInsightEvaluator {
   IpInsightEvaluator({
     this.timeout = const Duration(seconds: 8),
@@ -37,21 +39,42 @@ class IpInsightEvaluator {
     }
   }
 
-  /// Queries all built-in zero-key sources in parallel and aggregates them.
+  /// Queries all built-in zero-key sources (plus optional BYOK sources when
+  /// keys are provided) in parallel and aggregates them.
   Future<IpInsightReport> evaluate(
     Dio dio,
     String ip, {
     bool forceRefresh = false,
+    String abuseIpDbKey = '',
+    String ipqsKey = '',
     CancelToken? cancelToken,
   }) async {
+    final trimmedAbuse = abuseIpDbKey.trim();
+    final trimmedIpqs = ipqsKey.trim();
+    final cacheKey = '$ip|${trimmedAbuse.isNotEmpty}|${trimmedIpqs.isNotEmpty}';
     if (!forceRefresh) {
-      final hit = cached(ip);
+      final hit = cached(cacheKey);
       if (hit != null) return hit;
     }
 
-    final verdicts = await Future.wait([
+    final activeSources = <IpInsightSource>[
       for (final source in IpInsightSource.values)
-        _probeSource(dio, source, ip, cancelToken: cancelToken),
+        if (!source.requiresKey ||
+            (source == IpInsightSource.abuseIpDb && trimmedAbuse.isNotEmpty) ||
+            (source == IpInsightSource.ipqs && trimmedIpqs.isNotEmpty))
+          source,
+    ];
+
+    final verdicts = await Future.wait([
+      for (final source in activeSources)
+        _probeSource(
+          dio,
+          source,
+          ip,
+          abuseIpDbKey: trimmedAbuse,
+          ipqsKey: trimmedIpqs,
+          cancelToken: cancelToken,
+        ),
     ]);
 
     final report = evaluateIpInsight(
@@ -60,25 +83,84 @@ class IpInsightEvaluator {
       checkedAt: DateTime.now(),
     );
     if (report.succeededSourceCount > 0) {
+      _cache[cacheKey] = report;
       _cache[ip] = report;
     }
     return report;
+  }
+
+  Future<List<CustomProbeResult>> runCustomProbes(
+    Dio dio,
+    List<CustomProbeRule> rules, {
+    CancelToken? cancelToken,
+  }) async {
+    final enabled = rules.where((r) => r.enabled && r.url.trim().isNotEmpty).toList();
+    if (enabled.isEmpty) return const [];
+    return Future.wait([
+      for (final rule in enabled) _probeCustomRule(dio, rule, cancelToken: cancelToken),
+    ]);
+  }
+
+  Future<CustomProbeResult> _probeCustomRule(
+    Dio dio,
+    CustomProbeRule rule, {
+    CancelToken? cancelToken,
+  }) async {
+    final sw = Stopwatch()..start();
+    try {
+      final res = await dio
+          .get<void>(
+            rule.url.trim(),
+            cancelToken: cancelToken,
+            options: Options(
+              responseType: ResponseType.plain,
+              validateStatus: (_) => true,
+            ),
+          )
+          .timeout(timeout);
+      sw.stop();
+      final code = res.statusCode ?? 0;
+      final ok = code >= rule.expectedMinStatus && code <= rule.expectedMaxStatus;
+      return CustomProbeResult(
+        rule: rule,
+        available: ok,
+        statusCode: code,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+    } catch (err) {
+      sw.stop();
+      return CustomProbeResult(
+        rule: rule,
+        available: false,
+        latencyMs: sw.elapsedMilliseconds,
+        error: '$err',
+      );
+    }
   }
 
   Future<IpSourceVerdict> _probeSource(
     Dio dio,
     IpInsightSource source,
     String ip, {
+    String abuseIpDbKey = '',
+    String ipqsKey = '',
     CancelToken? cancelToken,
   }) async {
     final stopwatch = Stopwatch()..start();
     try {
+      final headers = <String, dynamic>{
+        if (source == IpInsightSource.abuseIpDb && abuseIpDbKey.isNotEmpty) ...{
+          'Key': abuseIpDbKey,
+          'Accept': 'application/json',
+        },
+      };
       final response = await dio
           .get<String>(
-            _urlFor(source, ip),
+            _urlFor(source, ip, ipqsKey: ipqsKey),
             cancelToken: cancelToken,
             options: Options(
               responseType: ResponseType.plain,
+              headers: headers.isEmpty ? null : headers,
               validateStatus: (_) => true,
             ),
           )
@@ -137,8 +219,9 @@ class IpInsightEvaluator {
   }
 }
 
-String _urlFor(IpInsightSource source, String ip) {
+String _urlFor(IpInsightSource source, String ip, {String ipqsKey = ''}) {
   final encodedIp = Uri.encodeComponent(ip);
+  final encodedKey = Uri.encodeComponent(ipqsKey);
   return switch (source) {
     IpInsightSource.ipPure => 'https://my.ippure.com/v1/info',
     IpInsightSource.proxyCheck => 'https://proxycheck.io/v3/$encodedIp',
@@ -148,6 +231,10 @@ String _urlFor(IpInsightSource source, String ip) {
     IpInsightSource.ipApiCom =>
       'http://ip-api.com/json/$encodedIp?fields=status,country,countryCode,city,isp,org,as,mobile,proxy,hosting,query',
     IpInsightSource.ipApiIs => 'https://api.ipapi.is/?q=$encodedIp',
+    IpInsightSource.abuseIpDb =>
+      'https://api.abuseipdb.com/api/v2/check?ipAddress=$encodedIp&maxAgeInDays=90',
+    IpInsightSource.ipqs =>
+      'https://www.ipqualityscore.com/api/json/ip/$encodedKey/$encodedIp?strictness=1&allow_public_access_points=true',
   };
 }
 
@@ -179,11 +266,100 @@ IpSourceVerdict _parseResponse(
     IpInsightSource.ipQuery => _parseIpQuery(decoded, latencyMs: latencyMs),
     IpInsightSource.ipApiCom => _parseIpApiCom(decoded, latencyMs: latencyMs),
     IpInsightSource.ipApiIs => _parseIpApiIs(decoded, latencyMs: latencyMs),
+    IpInsightSource.abuseIpDb => _parseAbuseIpDb(decoded, latencyMs: latencyMs),
+    IpInsightSource.ipqs => _parseIpqs(decoded, latencyMs: latencyMs),
     IpInsightSource.scamalytics => _parseScamalyticsHtml(
       body,
       latencyMs: latencyMs,
     ),
   };
+}
+
+IpSourceVerdict _parseAbuseIpDb(
+  Map<String, dynamic> json, {
+  required int latencyMs,
+}) {
+  final data = _map(json['data']);
+  if (data.isEmpty) {
+    return IpSourceVerdict(
+      source: IpInsightSource.abuseIpDb,
+      status: IpSourceProbeStatus.failed,
+      latencyMs: latencyMs,
+    );
+  }
+  final confidence = _int(data['abuseConfidenceScore'])?.clamp(0, 100);
+  final usageType = (_str(data['usageType']) ?? '').toLowerCase();
+  final isHosting = usageType.contains('data center') || usageType.contains('web hosting');
+  final isMobile = usageType.contains('mobile');
+  final kind = isHosting
+      ? IpNetworkKind.hosting
+      : isMobile
+      ? IpNetworkKind.mobile
+      : usageType.contains('fixed line') || usageType.contains('isp')
+      ? IpNetworkKind.residential
+      : usageType.contains('commercial')
+      ? IpNetworkKind.business
+      : IpNetworkKind.unknown;
+  return IpSourceVerdict(
+    source: IpInsightSource.abuseIpDb,
+    status: IpSourceProbeStatus.ok,
+    latencyMs: latencyMs,
+    networkKind: kind,
+    riskScore: confidence,
+    countryCode: _str(data['countryCode']),
+    organization: _str(data['isp']),
+    isTor: _bool(data['isTor']),
+    isAbuser: (confidence ?? 0) >= 50,
+    isHosting: isHosting,
+    isMobile: isMobile,
+    note: confidence != null ? 'Abuse $confidence%' : null,
+  );
+}
+
+IpSourceVerdict _parseIpqs(
+  Map<String, dynamic> json, {
+  required int latencyMs,
+}) {
+  if (json['success'] == false) {
+    return IpSourceVerdict(
+      source: IpInsightSource.ipqs,
+      status: IpSourceProbeStatus.failed,
+      latencyMs: latencyMs,
+      note: _str(json['message']),
+    );
+  }
+  final fraudScore = _int(json['fraud_score'])?.clamp(0, 100);
+  final isMobile = _bool(json['mobile']);
+  final connType = (_str(json['connection_type']) ?? '').toLowerCase();
+  final isHosting = connType.contains('data center') || _bool(json['is_crawler']);
+  final kind = isHosting
+      ? IpNetworkKind.hosting
+      : isMobile
+      ? IpNetworkKind.mobile
+      : connType.contains('residential')
+      ? IpNetworkKind.residential
+      : connType.contains('corporate')
+      ? IpNetworkKind.business
+      : IpNetworkKind.unknown;
+  return IpSourceVerdict(
+    source: IpInsightSource.ipqs,
+    status: IpSourceProbeStatus.ok,
+    latencyMs: latencyMs,
+    networkKind: kind,
+    riskScore: fraudScore,
+    countryCode: _str(json['country_code']),
+    city: _str(json['city']),
+    asn: _asn(json['ASN']),
+    organization: _str(json['organization']) ?? _str(json['ISP']),
+    isProxy: _bool(json['proxy']),
+    isVpn: _bool(json['vpn']) || _bool(json['active_vpn']),
+    isTor: _bool(json['tor']) || _bool(json['active_tor']),
+    isAbuser: _bool(json['recent_abuse']),
+    isScraper: _bool(json['bot_status']),
+    isHosting: isHosting,
+    isMobile: isMobile,
+    note: fraudScore != null ? 'IPQS $fraudScore' : null,
+  );
 }
 
 IpSourceVerdict _parseIpPure(

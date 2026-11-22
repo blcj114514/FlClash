@@ -1,4 +1,5 @@
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/ip_insight/ip_insight.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -107,7 +108,7 @@ class AppTray implements TrayPort {
         ),
         toolTip: trayState.safeMode
             ? currentAppLocalizations.safeModeAppTitle(appName)
-            : appName,
+            : _buildToolTip(read),
         menu: _buildMenu(trayState: trayState, read: read),
       ),
     );
@@ -211,9 +212,43 @@ class AppTray implements TrayPort {
         detail: shortcut(HotAction.copyEnv),
         onSelected: systemAction.copyProxyEnv,
       ),
+      if (isWindows) ..._buildIpInsightMenu(read),
       const TrayMenuSeparator(),
       exitItem,
     ];
+  }
+
+  String _buildToolTip(ProviderReader read) {
+    if (!isWindows) return appName;
+    try {
+      final report = read(ipInsightProvider).report;
+      if (report == null) return appName;
+      final cc = report.countryCode != null ? ' ${report.countryCode}' : '';
+      return '$appName · IP ${report.score}/100$cc';
+    } catch (_) {
+      return appName;
+    }
+  }
+
+  List<TrayMenuItem> _buildIpInsightMenu(ProviderReader read) {
+    try {
+      final insight = read(ipInsightProvider);
+      final report = insight.report;
+      final detail = report != null
+          ? '${report.score}/100${report.countryCode != null ? ' · ${report.countryCode}' : ''}'
+          : null;
+      return [
+        TrayMenuAction(
+          label: 'IP 质量体检',
+          detail: detail,
+          onSelected: () {
+            read(ipInsightProvider.notifier).runFullCheckup();
+          },
+        ),
+      ];
+    } catch (_) {
+      return const [];
+    }
   }
 
   String? _shortcut(TrayState trayState, HotAction action) {

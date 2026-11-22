@@ -7,36 +7,92 @@ import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/views/dashboard/widgets/card.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'ip_insight_tabs.dart';
 import 'l10n.dart';
+import 'leak_check.dart';
+import 'link_health.dart';
 import 'models.dart';
 import 'provider.dart';
+import 'report_exporter.dart';
 import 'score_gauge.dart';
+import 'settings.dart';
 
-Future<void> showIpInsightSheet(BuildContext context) {
+Future<void> showIpInsightSheet(BuildContext context, {int initialTab = 0}) {
   return showNestedSheet<void>(
     context,
-    builder: (_) => const IpInsightSheet(),
+    builder: (_) => IpInsightSheet(initialTab: initialTab),
   );
 }
 
-class IpInsightSheet extends ConsumerWidget {
-  const IpInsightSheet({super.key});
+class IpInsightSheet extends ConsumerStatefulWidget {
+  const IpInsightSheet({super.key, this.initialTab = 0});
+
+  final int initialTab;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<IpInsightSheet> createState() => _IpInsightSheetState();
+}
+
+class _IpInsightSheetState extends ConsumerState<IpInsightSheet> {
+  late int _tab = widget.initialTab.clamp(0, 4);
+
+  Future<void> _copyReport(BuildContext context) async {
+    final strings = IpInsightStrings.of(context);
+    final insight = ref.read(ipInsightProvider);
+    final report = insight.report;
+    if (report == null) return;
+    final serviceState = ref.read(serviceStatusProvider);
+    final checks = <ServiceTarget, ServiceCheck?>{
+      for (final target in ToolCategory.allTargets)
+        target: serviceState.entryOf(target).value,
+    };
+    final md = exportSanitizedMarkdown(
+      report: report,
+      serviceChecks: checks,
+      leakReport: insight.leakReport,
+      linkReport: insight.linkReport,
+      customResults: insight.customResults,
+    );
+    await Clipboard.setData(ClipboardData(text: md));
+    dialogs.showBanner(strings.reportCopied, level: BannerLevel.success);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final strings = IpInsightStrings.of(context);
     final insight = ref.watch(ipInsightProvider);
     final serviceState = ref.watch(serviceStatusProvider);
     final anyToolLoading = ToolCategory.allTargets.any(serviceState.isLoading);
-    final isLoading = insight.isEvaluating || anyToolLoading;
+    final isLoading =
+        insight.isEvaluating ||
+        insight.isCheckingLeak ||
+        insight.isCheckingLink ||
+        anyToolLoading;
+
+    final tabs = [
+      strings.tabOverview,
+      strings.tabLeakLink,
+      strings.tabBatch,
+      strings.tabGuardHistory,
+      strings.tabSettings,
+    ];
 
     return Scaffold(
       title: strings.sheetTitle,
       actions: [
+        if (insight.report != null)
+          AppBarActionButton(
+            data: IconButtonData(
+              glyph: AppGlyphs.copy,
+              tooltip: strings.exportMarkdown,
+              onPressed: () => _copyReport(context),
+            ),
+          ),
         AppBarActionButton(
           data: IconButtonData(
             glyph: AppGlyphs.refresh,
@@ -47,16 +103,86 @@ class IpInsightSheet extends ConsumerWidget {
           ),
         ),
       ],
-      body: _IpInsightSheetBody(
-        insight: insight,
-        serviceState: serviceState,
+      body: Column(
+        children: [
+          SizedBox(height: context.contentTopPadding),
+          _SheetTabStrip(
+            tabs: tabs,
+            selected: _tab,
+            onSelect: (idx) => setState(() => _tab = idx),
+          ),
+          Expanded(
+            child: switch (_tab) {
+              0 => _OverviewTab(insight: insight, serviceState: serviceState),
+              1 => _LeakAndLinkTab(insight: insight),
+              2 => const BatchScannerTab(),
+              3 => GuardAndHistoryTab(insight: insight),
+              _ => const SettingsAndCustomTab(),
+            },
+          ),
+        ],
       ),
     );
   }
 }
 
-class _IpInsightSheetBody extends ConsumerWidget {
-  const _IpInsightSheetBody({
+class _SheetTabStrip extends StatelessWidget {
+  const _SheetTabStrip({
+    required this.tabs,
+    required this.selected,
+    required this.onSelect,
+  });
+
+  final List<String> tabs;
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = DashboardColors.of(context);
+    final scheme = context.colorScheme;
+    return SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        itemCount: tabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final active = index == selected;
+          return PressRegion(
+            onTap: () => onSelect(index),
+            shape: AppShape.full,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: ShapeDecoration(
+                color: active ? scheme.primary : colors.tone,
+                shape: AppShape.full,
+              ),
+              child: Center(
+                child: Text(
+                  tabs[index],
+                  maxLines: 1,
+                  style: AppTextStyle.caption1
+                      .of(context, emphasized: true)
+                      .copyWith(
+                        color: active
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                      ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _OverviewTab extends ConsumerWidget {
+  const _OverviewTab({
     required this.insight,
     required this.serviceState,
   });
@@ -73,16 +199,9 @@ class _IpInsightSheetBody extends ConsumerWidget {
     final report = insight.report;
 
     return ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(horizontal: 16).copyWith(
-        top: context.contentTopPadding,
-        bottom: 24 + context.bottomInset,
-      ),
+      padding: EdgeInsets.fromLTRB(16, 6, 16, 24 + context.bottomInset),
       children: [
-        _HeroScoreCard(
-          insight: insight,
-          hideIp: hideIp,
-        ),
+        _HeroScoreCard(insight: insight, hideIp: hideIp),
         if (report != null) ...[
           generateSection(
             title: strings.sectionOverview,
@@ -105,6 +224,14 @@ class _IpInsightSheetBody extends ConsumerWidget {
                       .read(serviceStatusProvider.notifier)
                       .refresh([target]),
                 ),
+            ],
+          ),
+        if (insight.customResults.isNotEmpty)
+          generateSection(
+            title: strings.sectionCustomProbes,
+            items: [
+              for (final item in insight.customResults)
+                _CustomProbeResultRow(result: item),
             ],
           ),
         if (report != null)
@@ -261,6 +388,275 @@ class _IpInsightSheetBody extends ConsumerWidget {
   }
 }
 
+class _LeakAndLinkTab extends ConsumerWidget {
+  const _LeakAndLinkTab({required this.insight});
+
+  final IpInsightState insight;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = IpInsightStrings.of(context);
+    final scheme = context.colorScheme;
+    final leak = insight.leakReport;
+    final link = insight.linkReport;
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 10, 16, 24 + context.bottomInset),
+      children: [
+        Row(
+          spacing: 10,
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: insight.isCheckingLeak
+                    ? null
+                    : () => ref
+                          .read(ipInsightProvider.notifier)
+                          .runLeakDiagnostics(),
+                child: Text(
+                  insight.isCheckingLeak ? strings.checking : strings.runLeakBtn,
+                ),
+              ),
+            ),
+            Expanded(
+              child: FilledButton(
+                onPressed: insight.isCheckingLink
+                    ? null
+                    : () => ref
+                          .read(ipInsightProvider.notifier)
+                          .runLinkDiagnostics(includeThroughput: true),
+                child: Text(
+                  insight.isCheckingLink ? strings.checking : strings.runLinkBtn,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        generateSection(
+          title: strings.sectionLeak,
+          items: [
+            if (leak == null)
+              ListItem(
+                title: Text(
+                  insight.isCheckingLeak
+                      ? strings.checking
+                      : strings.runLeakBtn,
+                ),
+              )
+            else ...[
+              DetailRow(
+                title: strings.sectionLeak,
+                value: Text(
+                  strings.leakLevelLabel(leak.level),
+                  style: TextStyle(
+                    color: switch (leak.level) {
+                      LeakRiskLevel.safe => scheme.success,
+                      LeakRiskLevel.warning => scheme.warning,
+                      LeakRiskLevel.leak => scheme.error,
+                    },
+                  ),
+                ),
+              ),
+              DetailRow(
+                title: strings.dnsLeakLabel,
+                value: Text(
+                  leak.dnsGeo ?? leak.dnsIp ?? '—',
+                  style: TextStyle(
+                    color: leak.dnsLeakDetected ? scheme.error : scheme.success,
+                  ),
+                ),
+              ),
+              DetailRow(
+                title: strings.ipv4ExitLabel,
+                value: Text(
+                  [
+                    if (leak.ipv4Country != null)
+                      leak.ipv4Country!.countryFlagEmoji,
+                    leak.ipv4 ?? '—',
+                  ].join(' '),
+                ),
+              ),
+              DetailRow(
+                title: strings.ipv6ExitLabel,
+                value: Text(
+                  leak.ipv6 == null
+                      ? '—'
+                      : [
+                          if (leak.ipv6Country != null)
+                            leak.ipv6Country!.countryFlagEmoji,
+                          leak.ipv6!,
+                        ].join(' '),
+                  style: TextStyle(
+                    color: leak.ipv6LeakDetected
+                        ? scheme.error
+                        : scheme.onSurface,
+                  ),
+                ),
+              ),
+              DetailRow(
+                title: strings.cfEdgeLabel,
+                value: Text(
+                  [
+                    if (leak.cfColo != null) leak.cfColo!,
+                    if (leak.cfLoc != null) leak.cfLoc!,
+                    if (leak.cfTls != null) leak.cfTls!,
+                  ].join(' · '),
+                ),
+              ),
+              for (final tip in leak.advice)
+                ListItem(
+                  title: Text(
+                    tip,
+                    style: AppTextStyle.footnote
+                        .of(context)
+                        .copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+            ],
+          ],
+        ),
+        generateSection(
+          title: strings.sectionLink,
+          items: [
+            if (link == null)
+              ListItem(
+                title: Text(
+                  insight.isCheckingLink
+                      ? strings.checking
+                      : strings.runLinkBtn,
+                ),
+              )
+            else ...[
+              DetailRow(
+                title: strings.sectionLink,
+                value: Text(
+                  strings.linkGradeLabel(link.grade),
+                  style: TextStyle(
+                    color: switch (link.grade) {
+                      LinkQualityGrade.excellent ||
+                      LinkQualityGrade.good => scheme.success,
+                      LinkQualityGrade.unstable => scheme.warning,
+                      LinkQualityGrade.poor => scheme.error,
+                    },
+                  ),
+                ),
+              ),
+              DetailRow(
+                title: strings.rttAvgLabel,
+                value: Text(
+                  link.avgMs == null
+                      ? '—'
+                      : '${link.avgMs} ms (${link.minMs}–${link.maxMs} ms)',
+                ),
+              ),
+              DetailRow(
+                title: strings.jitterLossLabel,
+                value: Text(
+                  '${link.jitterMs?.toStringAsFixed(1) ?? '--'} ms · ${link.lossPercent.toStringAsFixed(0)}%',
+                  style: TextStyle(
+                    color: link.lossPercent > 0 ? scheme.error : scheme.success,
+                  ),
+                ),
+              ),
+              DetailRow(
+                title: strings.throughputLabel,
+                value: Text(
+                  link.downloadMbps != null
+                      ? '${link.downloadMbps} Mbps · TTFB ${link.ttfbMs ?? '--'}ms'
+                      : '—',
+                ),
+              ),
+              DetailRow(
+                title: strings.natTypeLabel,
+                value: Text(
+                  strings.natTypeLabelOf(link.natType),
+                  style: TextStyle(
+                    color: link.natType == NatType.fullOrCone
+                        ? scheme.success
+                        : link.natType == NatType.symmetric
+                        ? scheme.warning
+                        : scheme.error,
+                  ),
+                ),
+              ),
+              _RttBarStrip(samplesMs: link.samplesMs),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _RttBarStrip extends StatelessWidget {
+  const _RttBarStrip({required this.samplesMs});
+
+  final List<int?> samplesMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final colors = DashboardColors.of(context);
+    final valid = samplesMs.whereType<int>().toList();
+    final peak = valid.isEmpty
+        ? 200
+        : valid.reduce((a, b) => a > b ? a : b).clamp(80, 2000);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+      child: SizedBox(
+        height: 44,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          spacing: 6,
+          children: [
+            for (final ms in samplesMs)
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  spacing: 3,
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Container(
+                          height: ms == null
+                              ? 6
+                              : ((ms / peak) * 28).clamp(6.0, 28.0),
+                          decoration: ShapeDecoration(
+                            color: ms == null
+                                ? scheme.error
+                                : ms > 300
+                                ? scheme.warning
+                                : scheme.primary,
+                            shape: AppShape.all(4),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      ms == null ? '×' : '$ms',
+                      maxLines: 1,
+                      style: AppTextStyle.caption1
+                          .of(context)
+                          .toTabular
+                          .copyWith(
+                            fontSize: 9.5,
+                            color: ms == null
+                                ? scheme.error
+                                : colors.thumb,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _HeroScoreCard extends StatelessWidget {
   const _HeroScoreCard({
     required this.insight,
@@ -278,7 +674,7 @@ class _HeroScoreCard extends StatelessWidget {
     final report = insight.report;
 
     return Container(
-      margin: const EdgeInsets.only(top: 8, bottom: 8),
+      margin: const EdgeInsets.only(top: 6, bottom: 6),
       padding: const EdgeInsets.all(18),
       decoration: ShapeDecoration(
         color: colors.card,
@@ -355,6 +751,54 @@ class _HeroScoreCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CustomProbeResultRow extends StatelessWidget {
+  const _CustomProbeResultRow({required this.result});
+
+  final CustomProbeResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final color = result.available ? scheme.success : scheme.error;
+    final status = result.available
+        ? 'HTTP ${result.statusCode} · ${result.latencyMs ?? '--'}ms'
+        : (result.statusCode != null
+              ? 'HTTP ${result.statusCode}'
+              : 'Failed');
+    return ListItem(
+      title: Row(
+        spacing: 8,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  result.rule.name,
+                  style: AppTextStyle.subheadline.of(context, emphasized: true),
+                ),
+                Text(
+                  result.rule.url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DashboardText.label(context),
+                ),
+              ],
+            ),
+          ),
+          Text(
+            status,
+            style: AppTextStyle.footnote
+                .of(context, emphasized: true)
+                .toTabular
+                .copyWith(color: color),
           ),
         ],
       ),
