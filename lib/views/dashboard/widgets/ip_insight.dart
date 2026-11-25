@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/features/ip_insight/ip_insight.dart';
+import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/providers/service_status.dart';
@@ -10,6 +11,7 @@ import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:prism_ui/shapes/shapes.dart';
 
 import 'card.dart';
 
@@ -53,8 +55,13 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
     final mobile = !density.isDesktop;
     final compact = density.isCompact;
     final strings = IpInsightStrings.of(context);
+    final colors = DashboardColors.of(context);
+    final scheme = context.colorScheme;
     final insight = ref.watch(ipInsightProvider);
     final serviceState = ref.watch(serviceStatusProvider);
+    final hideIp = ref.watch(
+      appSettingProvider.select((state) => state.hideIp),
+    );
     final report = insight.report;
 
     final anyAiLoading = ToolCategory.ai.targets.any(serviceState.isLoading);
@@ -74,18 +81,30 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
         ? DashboardChip(label: strings.checking)
         : null;
 
-    Future<void> openSheet() => showIpInsightSheet(context);
+    Future<void> openSheet({int initialTab = 0}) =>
+        showIpInsightSheet(context, initialTab: initialTab);
+
+    final accentColor = report != null
+        ? purityColorOf(context, report.grade)
+        : scheme.primary;
+    final decoTint = Color.alphaBlend(
+      accentColor.withValues(
+        alpha: scheme.brightness == Brightness.dark ? 0.09 : 0.06,
+      ),
+      colors.card,
+    );
 
     final body = _IpInsightSummary(
       insight: insight,
       serviceState: serviceState,
+      hideIp: hideIp,
       compact: compact,
       mobile: mobile,
+      onOpenTab: (tab) => openSheet(initialTab: tab),
     );
 
-    return DashboardCard(
-      semanticLabel: strings.cardTitle,
-      onTap: mobile ? openSheet : null,
+    final content = Padding(
+      padding: dashboardCardPadding(density),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
@@ -102,6 +121,11 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      DashboardIconButton(
+                        glyph: AppGlyphs.nodeGroup,
+                        tooltip: strings.openBatchQuick,
+                        onPressed: () => openSheet(initialTab: 2),
+                      ),
                       if (loading)
                         const SizedBox.square(
                           dimension: 32,
@@ -118,15 +142,48 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
                       DashboardIconButton(
                         glyph: AppGlyphs.chevronForward,
                         tooltip: strings.sheetTitle,
-                        onPressed: openSheet,
+                        onPressed: () => openSheet(initialTab: 0),
                       ),
                     ],
                   ),
                 ),
             ],
           ),
-          SizedBox(height: mobile ? 12 : (compact ? 8 : 10)),
+          SizedBox(height: mobile ? 12 : (compact ? 6 : 10)),
           if (mobile) body else Expanded(child: body),
+        ],
+      ),
+    );
+
+    return DashboardCard(
+      padding: EdgeInsets.zero,
+      semanticLabel: strings.cardTitle,
+      onTap: mobile ? () => openSheet(initialTab: 0) : null,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ClipPath(
+              clipper: ShapeBorderClipper(
+                shape: AppShape.all(dashboardCardRadius(density)),
+                textDirection: Directionality.of(context),
+              ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  PositionedDirectional(
+                    end: compact ? -42 : -48,
+                    top: compact ? -54 : -60,
+                    child: ShapeBadge(
+                      shape: MaterialShapes.cookie12Sided,
+                      color: decoTint,
+                      size: compact ? 156 : 188,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          content,
         ],
       ),
     );
@@ -137,111 +194,183 @@ class _IpInsightSummary extends StatelessWidget {
   const _IpInsightSummary({
     required this.insight,
     required this.serviceState,
+    required this.hideIp,
     required this.compact,
     required this.mobile,
+    required this.onOpenTab,
   });
 
   final IpInsightState insight;
   final RoutedProbeState<ServiceTarget, ServiceCheck> serviceState;
+  final bool hideIp;
   final bool compact;
   final bool mobile;
+  final ValueChanged<int> onOpenTab;
 
   @override
   Widget build(BuildContext context) {
     final strings = IpInsightStrings.of(context);
     final scheme = context.colorScheme;
+    final colors = DashboardColors.of(context);
     final report = insight.report;
     final leak = insight.leakReport;
     final link = insight.linkReport;
-    final gaugeSize = mobile ? 66.0 : (compact ? 54.0 : 62.0);
+    final gaugeSize = mobile ? 68.0 : (compact ? 52.0 : 60.0);
 
     final aiStats = _categoryStats(serviceState, ToolCategory.ai);
     final mediaStats = _categoryStats(serviceState, ToolCategory.streaming);
     final generalStats = _categoryStats(serviceState, ToolCategory.general);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
+    final summaryRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      spacing: compact ? 10 : 12,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          spacing: compact ? 10 : 12,
-          children: [
-            PurityScoreGauge(
-              score: report?.score,
-              grade: report?.grade,
-              size: gaugeSize,
-              strokeWidth: compact ? 5 : 6,
-              loading: insight.isEvaluating,
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                spacing: 5,
-                children: [
-                  if (report != null)
-                    Wrap(
+        PurityScoreGauge(
+          score: report?.score,
+          grade: report?.grade,
+          size: gaugeSize,
+          strokeWidth: compact ? 5 : 6,
+          loading: insight.isEvaluating,
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            spacing: compact ? 3 : 5,
+            children: [
+              // Primary exit identity line (Flag + IP/ASN)
+              if (report != null)
+                Row(
+                  spacing: 5,
+                  children: [
+                    if (report.countryCode != null)
+                      Text(
+                        report.countryCode!.countryFlagEmoji,
+                        style: AppTextStyle.subheadline
+                            .of(context)
+                            .copyWith(fontFamily: FontFamily.twEmoji.value),
+                      ),
+                    Expanded(
+                      child: Text(
+                        _headlineOf(strings, report),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyle.subheadline
+                            .of(context, emphasized: true)
+                            .toTabular
+                            .copyWith(color: scheme.onSurface),
+                      ),
+                    ),
+                  ],
+                )
+              else if (insight.pausedForCellular)
+                Text(
+                  strings.cellularPaused,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DashboardText.label(context),
+                )
+              else
+                SkeletonText(
+                  width: 118,
+                  style: AppTextStyle.subheadline.of(context),
+                ),
+              // Single-line semantic attribute pills (clipped cleanly so height stays tight)
+              if (report != null)
+                SizedBox(
+                  height: 22,
+                  child: ClipRect(
+                    child: Wrap(
                       spacing: 5,
-                      runSpacing: 4,
+                      runSpacing: 22,
                       children: [
                         _MiniAttributePill(
                           label: strings.networkKindShort(report.networkKind),
-                          accent: report.networkKind == IpNetworkKind.residential
-                              ? scheme.success
+                          bg: report.networkKind == IpNetworkKind.residential
+                              ? colors.okContainer
                               : report.networkKind == IpNetworkKind.hosting
-                              ? scheme.warning
-                              : null,
+                              ? colors.warnContainer
+                              : colors.tone,
+                          fg: report.networkKind == IpNetworkKind.residential
+                              ? colors.onOkContainer
+                              : report.networkKind == IpNetworkKind.hosting
+                              ? colors.onWarnContainer
+                              : scheme.onSurfaceVariant,
                         ),
                         if (report.broadcastKind != IpBroadcastKind.unknown)
                           _MiniAttributePill(
                             label: strings.broadcastLabel(report.broadcastKind),
-                            accent:
+                            bg:
                                 report.broadcastKind == IpBroadcastKind.nativeIp
-                                ? scheme.success
-                                : scheme.warning,
+                                ? colors.okContainer
+                                : colors.warnContainer,
+                            fg:
+                                report.broadcastKind == IpBroadcastKind.nativeIp
+                                ? colors.onOkContainer
+                                : colors.onWarnContainer,
                           ),
                         if (leak != null)
                           _MiniAttributePill(
                             label: strings.leakLevelLabel(leak.level),
-                            accent: leak.level == LeakRiskLevel.safe
-                                ? scheme.success
-                                : leak.level == LeakRiskLevel.leak
-                                ? scheme.error
-                                : scheme.warning,
-                          ),
-                        if (link?.avgMs != null)
+                            bg: switch (leak.level) {
+                              LeakRiskLevel.safe => colors.okContainer,
+                              LeakRiskLevel.warning => colors.warnContainer,
+                              LeakRiskLevel.leak => scheme.errorContainer,
+                            },
+                            fg: switch (leak.level) {
+                              LeakRiskLevel.safe => colors.onOkContainer,
+                              LeakRiskLevel.warning => colors.onWarnContainer,
+                              LeakRiskLevel.leak => scheme.onErrorContainer,
+                            },
+                          )
+                        else if (link?.avgMs != null)
                           _MiniAttributePill(
                             label:
                                 '${link!.avgMs}ms · ${link.lossPercent.toStringAsFixed(0)}%',
-                            accent: link.lossPercent > 0
-                                ? scheme.error
-                                : scheme.primary,
+                            bg: link.lossPercent > 0
+                                ? scheme.errorContainer
+                                : scheme.primaryContainer,
+                            fg: link.lossPercent > 0
+                                ? scheme.onErrorContainer
+                                : scheme.onPrimaryContainer,
                           ),
                       ],
-                    )
-                  else if (insight.pausedForCellular)
-                    Text(
-                      strings.cellularPaused,
-                      maxLines: 2,
-                      style: DashboardText.label(context),
-                    )
-                  else
-                    SkeletonText(
-                      width: 112,
-                      style: AppTextStyle.caption1.of(context),
                     ),
-                  Text(
-                    _subtitleOf(strings, report),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DashboardText.label(context),
                   ),
-                ],
+                ),
+              if (!compact || report == null)
+                Text(
+                  _metaLineOf(strings, report, link),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DashboardText.label(context),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final interactiveSummary = mobile
+        ? summaryRow
+        : Tooltip(
+            message: strings.tapForDetails,
+            child: PressRegion(
+              onTap: () => onOpenTab(0),
+              shape: AppShape.all(DashboardCorner.tab),
+              overlay: PressRegion.hoverOverlay,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: summaryRow,
               ),
             ),
-          ],
-        ),
+          );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: mobile ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        interactiveSummary,
         if (mobile) const SizedBox(height: 12) else const Spacer(),
         Row(
           spacing: compact ? 6 : 8,
@@ -252,6 +381,8 @@ class _IpInsightSummary extends StatelessWidget {
                 available: aiStats.available,
                 total: aiStats.total,
                 checked: aiStats.checked,
+                compact: compact,
+                onTap: mobile ? null : () => onOpenTab(0),
               ),
             ),
             Expanded(
@@ -260,6 +391,8 @@ class _IpInsightSummary extends StatelessWidget {
                 available: mediaStats.available,
                 total: mediaStats.total,
                 checked: mediaStats.checked,
+                compact: compact,
+                onTap: mobile ? null : () => onOpenTab(0),
               ),
             ),
             Expanded(
@@ -268,6 +401,14 @@ class _IpInsightSummary extends StatelessWidget {
                 available: generalStats.available,
                 total: generalStats.total,
                 checked: generalStats.checked,
+                compact: compact,
+                onTap: mobile
+                    ? null
+                    : () => onOpenTab(
+                        insight.leakReport != null || insight.linkReport != null
+                            ? 1
+                            : 0,
+                      ),
               ),
             ),
           ],
@@ -276,16 +417,29 @@ class _IpInsightSummary extends StatelessWidget {
     );
   }
 
-  String _subtitleOf(IpInsightStrings strings, IpInsightReport? report) {
+  String _headlineOf(IpInsightStrings strings, IpInsightReport report) {
+    final ipText = hideIp ? '*****' : report.ip;
+    final parts = <String>[
+      if (report.countryCode != null) report.countryCode!,
+      ipText,
+    ];
+    return parts.join(' · ');
+  }
+
+  String _metaLineOf(
+    IpInsightStrings strings,
+    IpInsightReport? report,
+    LinkHealthReport? link,
+  ) {
     if (report == null) {
       if (insight.pausedForCellular) return strings.cellularPaused;
       return insight.isEvaluating ? strings.checking : strings.waitingOutbound;
     }
     final parts = <String>[
-      if (report.countryCode != null)
-        '${report.countryCode!.countryFlagEmoji} ${report.countryCode}',
       if (report.asn != null) 'AS${report.asn}',
       '${report.succeededSourceCount}/${report.verdicts.length} ${strings.sourcesSummary}',
+      if (link?.avgMs != null) '${link!.avgMs}ms',
+      report.fromCache ? strings.cachedTag : strings.liveTag,
     ];
     return parts.join(' · ');
   }
@@ -314,18 +468,21 @@ class _IpInsightSummary extends StatelessWidget {
 }
 
 class _MiniAttributePill extends StatelessWidget {
-  const _MiniAttributePill({required this.label, this.accent});
+  const _MiniAttributePill({
+    required this.label,
+    required this.bg,
+    required this.fg,
+  });
 
   final String label;
-  final Color? accent;
+  final Color bg;
+  final Color fg;
 
   @override
   Widget build(BuildContext context) {
-    final colors = DashboardColors.of(context);
-    final scheme = context.colorScheme;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: colors.tone,
+        color: bg,
         shape: AppShape.full,
       ),
       child: Padding(
@@ -335,7 +492,8 @@ class _MiniAttributePill extends StatelessWidget {
           maxLines: 1,
           style: AppTextStyle.caption1
               .of(context, emphasized: true)
-              .copyWith(color: accent ?? scheme.onSurfaceVariant),
+              .toTabular
+              .copyWith(color: fg, height: 1.15),
         ),
       ),
     );
@@ -348,16 +506,21 @@ class _ToolCategoryPill extends StatelessWidget {
     required this.available,
     required this.total,
     required this.checked,
+    required this.compact,
+    this.onTap,
   });
 
   final String label;
   final int available;
   final int total;
   final int checked;
+  final bool compact;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = context.colorScheme;
+    final colors = DashboardColors.of(context);
     final dotColor = checked == 0
         ? scheme.onSurfaceVariant
         : available == total
@@ -365,30 +528,61 @@ class _ToolCategoryPill extends StatelessWidget {
         : available > 0
         ? scheme.warning
         : scheme.error;
+    final ratio = checked == 0 || total == 0
+        ? 0.0
+        : (available / total).clamp(0.0, 1.0);
 
     return DashboardBlock(
       radius: DashboardCorner.tab,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        spacing: 5,
+      padding: EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: compact ? 5 : 6,
+      ),
+      onTap: onTap,
+      semanticLabel: '$label $available/$total',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
         children: [
-          DecoratedBox(
-            decoration: ShapeDecoration(
-              color: dotColor,
-              shape: AppShape.circle,
-            ),
-            child: const SizedBox.square(dimension: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 5,
+            children: [
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: dotColor,
+                  shape: AppShape.circle,
+                ),
+                child: const SizedBox.square(dimension: 6),
+              ),
+              Flexible(
+                child: Text(
+                  checked == 0 ? '$label —' : '$label $available/$total',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyle.caption1
+                      .of(context, emphasized: true)
+                      .toTabular
+                      .copyWith(color: scheme.onSurface),
+                ),
+              ),
+            ],
           ),
-          Flexible(
-            child: Text(
-              checked == 0 ? '$label —' : '$label $available/$total',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyle.caption1
-                  .of(context, emphasized: true)
-                  .toTabular
-                  .copyWith(color: scheme.onSurface),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(2),
+            child: SizedBox(
+              height: 2.5,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(color: colors.tone2),
+                  FractionallySizedBox(
+                    alignment: AlignmentDirectional.centerStart,
+                    widthFactor: ratio,
+                    child: ColoredBox(color: dotColor),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

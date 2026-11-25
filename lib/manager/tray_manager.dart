@@ -5,6 +5,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/tray.dart';
 import 'package:fl_clash/common/window.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/ip_insight/ip_insight.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/state.dart';
@@ -40,6 +41,23 @@ class _TrayManagerState extends ConsumerState<TrayManager> {
         _requestUpdate();
       }
     });
+    if (system.isWindows) {
+      ref.listenManual(
+        ipInsightProvider.select(
+          (s) => (
+            s.report?.score,
+            s.report?.countryCode,
+            s.report?.grade,
+            s.report?.networkKind,
+          ),
+        ),
+        (prev, next) {
+          if (prev != next) {
+            _requestUpdate();
+          }
+        },
+      );
+    }
     if (system.isMacOS) {
       ref.listenManual(trayDelaysProvider, (prev, next) {
         if (!const DeepCollectionEquality().equals(prev, next)) {

@@ -24,16 +24,22 @@ class IpInsightStrings {
   String get sheetTitle => zh ? 'IP 与链路体检中心' : 'IP & Network Insight';
   String get runCheckup => zh ? '一键全检' : 'Full Checkup';
   String get recheck => zh ? '重新测评' : 'Recheck';
+  String get recheckCategory => zh ? '重测本组' : 'Test Group';
+  String get openBatchQuick => zh ? '节点优选' : 'Pick Node';
+  String get tapForDetails => zh ? '查看深度报告' : 'Open full report';
   String get checking => zh ? '多源测评中...' : 'Evaluating...';
   String get waitingOutbound => zh ? '等待获取出口 IP' : 'Waiting for exit IP';
-  String get cellularPaused => zh ? '蜂窝省流已暂停自动体检（点此手动测）' : 'Paused on cellular (tap to run)';
+  String get cellularPaused =>
+      zh ? '蜂窝省流已暂停自动体检（点此手动测）' : 'Paused on cellular (tap to run)';
   String get scoreOutOf => '/ 100';
   String get scoreLabel => zh ? '综合评分' : 'Composite Score';
-  String get cachedTag => zh ? '缓存' : 'Cached';
-  String get liveTag => zh ? '实时' : 'Live';
+  String get cachedTag => zh ? '缓存命中' : 'Cached';
+  String get liveTag => zh ? '实时联测' : 'Live';
   String get sourcesSummary => zh ? '测评源' : 'Sources';
   String get exportMarkdown => zh ? '复制脱敏报告' : 'Copy Masked Report';
-  String get reportCopied => zh ? '已复制脱敏 Markdown 体检报告' : 'Sanitized Markdown report copied';
+  String get reportCopied =>
+      zh ? '已复制脱敏 Markdown 体检报告' : 'Sanitized Markdown report copied';
+  String get ipCopied => zh ? '已复制出口 IP' : 'Exit IP copied';
 
   // Sheet Tabs
   String get tabOverview => zh ? '总览' : 'Overview';
@@ -71,8 +77,10 @@ class IpInsightStrings {
   // Leak & Link
   String get sectionLeak => zh ? '隐私与防泄漏体检' : 'Leak Protection Check';
   String get sectionLink => zh ? '真实链路健康度 (RTT / 抖动 / NAT)' : 'Link Health & NAT';
-  String get runLeakBtn => zh ? '运行防泄漏检测' : 'Run Leak Check';
-  String get runLinkBtn => zh ? '运行链路与 NAT 检测' : 'Run Link & NAT Probe';
+  String get sectionRttChart => zh ? '8 样本延迟与抖动分布' : '8-Sample RTT & Jitter';
+  String get runLeakBtn => zh ? '防泄漏检测' : 'Leak Check';
+  String get runLinkBtn => zh ? '链路与 NAT 测速' : 'Link & NAT';
+  String get runBothDiagBtn => zh ? '一键双检' : 'Run Both';
   String get dnsLeakLabel => zh ? 'DNS 解析出口' : 'DNS Resolver';
   String get ipv4ExitLabel => zh ? 'IPv4 出口' : 'IPv4 Exit';
   String get ipv6ExitLabel => zh ? 'IPv6 出口' : 'IPv6 Exit';
@@ -84,35 +92,63 @@ class IpInsightStrings {
   String get jitterLossLabel => zh ? '抖动 / 丢包率' : 'Jitter / Packet Loss';
   String get throughputLabel => zh ? '下载吞吐 / 首字节' : 'Throughput / TTFB';
   String get natTypeLabel => zh ? 'UDP / NAT 类型' : 'UDP / NAT Type';
+  String get kpiPrivacy => zh ? '隐私防泄漏' : 'Privacy';
+  String get kpiLatency => zh ? '延迟 / 抖动' : 'RTT / Jitter';
+  String get kpiSpeed => zh ? '下载吞吐' : 'Throughput';
+  String get kpiNat => zh ? 'UDP / NAT' : 'UDP / NAT';
 
   // Batch Scanner
   String get batchTitle => zh ? '全组节点批量体检与智能优选' : 'Batch Node Scanner';
-  String get batchStart => zh ? '开始扫描当前分组' : 'Scan Selected Group';
+  String get batchStart => zh ? '扫描当前分组' : 'Scan Group';
   String get batchStop => zh ? '停止扫描' : 'Stop Scan';
-  String get batchSwitchBest => zh ? '一键切换最纯净 AI 节点' : 'Switch to Best AI Node';
+  String get batchSwitchBest => zh ? '切换最佳节点' : 'Use Best Node';
+  String get batchTopPickLabel => zh ? '本组推荐最优 AI 节点' : 'Top Recommended AI Node';
+  String get batchActiveTag => zh ? '当前使用' : 'Active';
   String get batchSwitched => zh ? '已切换至最优节点：' : 'Switched to best node: ';
-  String get batchNoGroups => zh ? '未检测到可选代理策略组，请先加载配置并启动内核。' : 'No selectable proxy groups found.';
-  String get batchHideBad => zh ? '隐藏低分/失败节点 (<50分)' : 'Hide low-score/failed nodes';
+  String get batchNoGroups =>
+      zh ? '未检测到可选代理策略组，请先加载配置并启动内核。' : 'No selectable proxy groups found.';
+  String get batchHideBad => zh ? '仅看可用节点 (≥50分)' : 'Hide low-score (<50)';
+  String get batchSearchHint => zh ? '筛选节点名 / 地区 / IP...' : 'Filter node, country, IP...';
+  String get batchSortComposite => zh ? '综合优选' : 'Smart';
+  String get batchSortPurity => zh ? '纯净优先' : 'Purity';
+  String get batchSortLatency => zh ? '延迟优先' : 'Latency';
+  String get batchEmptyHint => zh
+      ? '选择上方策略组并点击「扫描当前分组」，将在后台并发测评所有节点纯净度与 AI 解锁，不中断当前连接。'
+      : 'Select a proxy group and tap Scan Group to evaluate purity & AI unlock concurrently without interrupting active traffic.';
 
   // AI Guard & History
   String get guardSection => zh ? 'AI 防风控护航 (Sticky IP Guard)' : 'AI Sticky IP Guard';
   String get guardToggle => zh ? '开启出口漂移与污染预警' : 'Alert on IP drift & pollution';
-  String get guardThreshold => zh ? '纯净度预警下限' : 'Minimum Purity Threshold';
-  String get guardCopyYaml => zh ? '复制 AI 静态防封分流覆写 YAML' : 'Copy AI Static Override YAML';
-  String get guardYamlCopied => zh ? '已复制 AI 静态分流 YAML 覆写配置' : 'AI static override YAML copied';
+  String get guardActiveChip => zh ? '护航开启' : 'Active';
+  String get guardPausedChip => zh ? '未开启' : 'Paused';
+  String get guardThreshold => zh ? '纯净度预警下限' : 'Min Purity Threshold';
+  String get guardCopyYaml => zh ? '复制 AI 静态锁流 YAML' : 'Copy AI Override YAML';
+  String get guardPreviewYaml => zh ? '展开规则预览' : 'Preview YAML';
+  String get guardHideYaml => zh ? '收起预览' : 'Hide Preview';
+  String get guardYamlCopied =>
+      zh ? '已复制 AI 静态分流 YAML 覆写配置' : 'AI static override YAML copied';
   String get guardAlertsTitle => zh ? '近期守护告警记录' : 'Recent Guard Alerts';
   String get guardNoAlerts => zh ? '暂无风险告警，当前会话环境稳定' : 'No guard alerts recorded yet';
+  String get historyTrendTitle => zh ? '近期纯净度趋势（橙点为晚高峰 20–24点）' : 'Purity Trend (Amber = Peak 20–24h)';
   String get historyRankingTitle => zh ? '节点质量排行榜 (含晚高峰统计)' : 'Node Stability Ranking';
   String get historyRecentTitle => zh ? '历史体检记录' : 'Recent Checkup History';
-  String get historyClear => zh ? '清空历史' : 'Clear History';
-  String get historyEmpty => zh ? '暂无历史体检记录，完成一次检测后自动归档' : 'No history yet.';
+  String get historyClear => zh ? '清空历史记录' : 'Clear History';
+  String get historyEmpty =>
+      zh ? '暂无历史体检记录，完成一次检测后自动归档' : 'No history yet.';
 
   // Settings & Custom Probes
   String get byokSection => zh ? '自带 API Key 增强 (可选 BYOK)' : 'Optional BYOK API Keys';
+  String get byokConfigured => zh ? '已启用' : 'Enabled';
+  String get byokNotSet => zh ? '未配置' : 'Off';
   String get cellularSection => zh ? 'Android 移动端省流量' : 'Mobile Data Saver';
   String get cellularToggle => zh ? '蜂窝网络下暂停自动体检' : 'Pause auto-check on cellular';
+  String get desktopSection => zh ? 'Windows 桌面端系统联动' : 'Windows Desktop Integration';
+  String get desktopTrayHint => zh
+      ? '系统托盘已实时联动当前出口评分与地区，右键托盘图标可直接触发一键全检。'
+      : 'System tray tooltip & menu automatically stay synced with exit score and country.';
   String get customAddTitle => zh ? '添加自定义探测站点' : 'Add Custom Probe';
-  String get customPresetsTitle => zh ? '热门快捷模板（一键添加）' : 'Quick Add Templates';
+  String get customPresetsTitle => zh ? '热门快捷模板（点击一键添加）' : 'Quick Add Templates';
+  String get customRunAll => zh ? '立即测试自定义站点' : 'Run Custom Probes';
 
   String leakLevelLabel(LeakRiskLevel level) {
     return switch (level) {
@@ -133,9 +169,9 @@ class IpInsightStrings {
 
   String natTypeLabelOf(NatType nat) {
     return switch (nat) {
-      NatType.fullOrCone => zh ? 'Full / Cone NAT (游戏友好)' : 'Cone NAT (UDP OK)',
-      NatType.symmetric => zh ? 'Symmetric NAT (对称受限)' : 'Symmetric NAT',
-      NatType.udpBlocked => zh ? 'UDP 受限 / 不可用' : 'UDP Blocked',
+      NatType.fullOrCone => zh ? 'Cone NAT (游戏友好)' : 'Cone NAT (UDP OK)',
+      NatType.symmetric => zh ? 'Symmetric NAT (对称)' : 'Symmetric NAT',
+      NatType.udpBlocked => zh ? 'UDP 受限' : 'UDP Blocked',
       NatType.unknown => zh ? '未知' : 'Unknown',
     };
   }

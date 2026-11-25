@@ -223,8 +223,23 @@ class AppTray implements TrayPort {
     try {
       final report = read(ipInsightProvider).report;
       if (report == null) return appName;
-      final cc = report.countryCode != null ? ' ${report.countryCode}' : '';
-      return '$appName · IP ${report.score}/100$cc';
+      final cc = report.countryCode != null ? ' · ${report.countryCode}' : '';
+      final kind = switch (report.networkKind) {
+        IpNetworkKind.residential => ' 住宅',
+        IpNetworkKind.mobile => ' 移动',
+        IpNetworkKind.business => ' 商宽',
+        IpNetworkKind.education => ' 教育',
+        IpNetworkKind.hosting => ' 机房',
+        IpNetworkKind.unknown => '',
+      };
+      final grade = switch (report.grade) {
+        IpPurityGrade.pristine => '极佳纯净',
+        IpPurityGrade.clean => '优质低险',
+        IpPurityGrade.moderate => '常规可用',
+        IpPurityGrade.polluted => '存在污染',
+        IpPurityGrade.severe => '高危污染',
+      };
+      return '$appName · IP ${report.score}/100 ($grade)$cc$kind';
     } catch (_) {
       return appName;
     }
@@ -236,10 +251,12 @@ class AppTray implements TrayPort {
       final report = insight.report;
       final detail = report != null
           ? '${report.score}/100${report.countryCode != null ? ' · ${report.countryCode}' : ''}'
+          : insight.isEvaluating
+          ? '...'
           : null;
       return [
         TrayMenuAction(
-          label: 'IP 质量体检',
+          label: 'IP 质量体检 · 立即全检',
           detail: detail,
           onSelected: () {
             read(ipInsightProvider.notifier).runFullCheckup();
