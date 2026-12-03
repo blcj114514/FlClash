@@ -17,16 +17,14 @@ const PAGES = [
 
 const sandbox = {};
 runInNewContext(readFileSync(join(out, 'assets/shared.js'), 'utf8'), sandbox);
-const { REPO, FIRST_PAGE, STRINGS, parseChangelog, changelogMeta, escapeHtml: escape, timelineHtml } =
+const { REPO, FIRST_PAGE, STRINGS, parseChangelog, readReleaseMetadata, changelogMeta, escapeHtml: escape, timelineHtml } =
   sandbox.FlClashSite;
 
 const template = readFileSync(join(out, 'index.html'), 'utf8');
 const versions = parseChangelog(readFileSync(join(out, 'CHANGELOG.md'), 'utf8'));
 const releasePath = join(out, 'release.json');
-const release = existsSync(releasePath) ? JSON.parse(readFileSync(releasePath, 'utf8')) : null;
-const latest = release?.tag
-  ? { version: release.tag.replace(/^v/, ''), date: (release.publishedAt || '').slice(0, 10) }
-  : versions.find((v) => !v.tag.includes('-'));
+const release = existsSync(releasePath) ? readReleaseMetadata(readFileSync(releasePath, 'utf8')) : null;
+const latest = release ?? versions.find((v) => !v.tag.includes('-'));
 
 function replaceOnce(html, pattern, replacement) {
   if (!pattern.test(html)) throw new Error(`index.html no longer matches ${pattern}`);

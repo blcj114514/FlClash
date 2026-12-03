@@ -338,5 +338,35 @@ globalThis.FlClashSite = (() => {
     return { html, year };
   }
 
-  return { REPO, FIRST_PAGE, STRINGS, parseChangelog, translate, formatDate, changelogMeta, escapeHtml, timelineHtml };
+  function readReleaseMetadata(json) {
+    let meta;
+    try {
+      meta = JSON.parse(json);
+    } catch {
+      return null;
+    }
+    if (typeof meta?.tag !== 'string' || !/^v\d+\.\d+\.\d+$/.test(meta.tag)) return null;
+    const date = typeof meta.publishedAt === 'string' ? meta.publishedAt.slice(0, 10) : '';
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date)
+      && Number.isFinite(Date.parse(date))
+      && new Date(date).toISOString().slice(0, 10) === date;
+    const assets = Array.isArray(meta.assets) ? new Map(meta.assets
+      .filter((asset) => typeof asset?.name === 'string' && /^[-a-zA-Z0-9_.]+$/.test(asset.name))
+      .map(({ name, size, digest }) => [name, {
+        size: Number.isSafeInteger(size) && size >= 0 ? size : null,
+        digest: typeof digest === 'string' && /^(sha256:)?[a-f0-9]{64}$/i.test(digest) ? digest : null,
+      }])) : null;
+    return {
+      tag: meta.tag,
+      version: meta.tag.slice(1),
+      date: validDate ? date : '',
+      assets,
+      stars: Number.isSafeInteger(meta.stars) && meta.stars >= 0 ? meta.stars : null,
+    };
+  }
+
+  return {
+    REPO, FIRST_PAGE, STRINGS, parseChangelog, readReleaseMetadata, translate,
+    formatDate, changelogMeta, escapeHtml, timelineHtml,
+  };
 })();

@@ -425,6 +425,7 @@ depends on browser storage. A project site cannot serve the `robots.txt` that wo
 
 ```bash
 tool/build_site.sh && python3 -m http.server -d build/site
+node --test test/tool/site_renderer_test.mjs
 ```
 
 The page's look is deliberate: low-saturation flat colour, no blur, glow, glass or soft shadow, and motion that follows

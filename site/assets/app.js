@@ -4,7 +4,7 @@
   const PLATFORMS = ['android', 'windows', 'macos', 'linux'];
   const PLATFORM_NAMES = { android: 'Android', windows: 'Windows', macos: 'macOS', linux: 'Linux' };
   const PAGE = 15;
-  const { REPO, FIRST_PAGE, parseChangelog, translate, formatDate, changelogMeta, timelineHtml } =
+  const { REPO, FIRST_PAGE, parseChangelog, readReleaseMetadata, translate, formatDate, changelogMeta, timelineHtml } =
     globalThis.FlClashSite;
   const SITE = new URL('..', document.currentScript.src);
 
@@ -151,7 +151,7 @@
         title: build.titleKey ? t(build.titleKey) : build.title,
         href: assetHref(release, name),
         size: asset ? asset.size : null,
-        digest: asset && asset.digest ? asset.digest.replace(/^sha256:/, '') : null,
+        digest: asset && asset.digest ? asset.digest.replace(/^sha256:/i, '') : null,
       };
     });
   }
@@ -188,22 +188,14 @@
   async function loadData() {
     const [markdown, release] = await Promise.allSettled([
       fetch(new URL('CHANGELOG.md', SITE), { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : Promise.reject(r.status))),
-      fetch(new URL('release.json', SITE), { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)),
+      fetch(new URL('release.json', SITE), { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : '')),
     ]);
 
     if (markdown.status === 'fulfilled') state.versions = parseChangelog(markdown.value);
     else state.changelogFailed = true;
 
-    const meta = release.status === 'fulfilled' ? release.value : null;
-    if (meta && meta.tag) {
-      state.release = {
-        tag: meta.tag,
-        version: meta.tag.replace(/^v/, ''),
-        date: (meta.publishedAt || '').slice(0, 10),
-        assets: new Map((meta.assets || []).map((asset) => [asset.name, asset])),
-        stars: meta.stars,
-      };
-    } else {
+    state.release = release.status === 'fulfilled' ? readReleaseMetadata(release.value) : null;
+    if (!state.release) {
       const stable = state.versions.find((v) => !v.tag.includes('-'));
       if (stable) {
         state.release = { tag: stable.tag, version: stable.version, date: stable.date, assets: null, stars: null };
