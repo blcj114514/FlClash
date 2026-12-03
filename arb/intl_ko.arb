@@ -1,4 +1,10 @@
 {
+  "ipInsightAllowDiagnostics": "수동 IP 진단 허용",
+  "ipInsightAutomaticDashboard": "대시보드 IP 평판 및 서비스 자동 확인",
+  "ipInsightDiagnosticsOff": "IP 진단이 꺼져 있습니다. 설정에서 네트워크 안내를 확인한 후 수동 진단을 켜세요.",
+  "ipInsightRouteRequired": "IP 진단 전에 규칙 또는 전역 모드에서 로컬 프록시를 시작하세요.",
+  "ipInsightNetworkDisclosure": "진단은 출구 IP 또는 파생 DNS 질의를 공개 IP 평판 및 DNS 서비스에 전송합니다. 전체 진단은 연결 상태, 속도, STUN 및 설정된 사용자 지정 주소도 확인합니다. 코어 규칙에 따라 직접 연결될 수 있습니다. 직접 연결 비교는 별도 확인이 필요하며 ipify에 네트워크 IP가 노출됩니다. 이 옵션을 켜는 것만으로는 진단이 시작되지 않습니다.",
+  "ipInsightInsufficientEvidence": "점수를 계산할 데이터가 부족합니다",
   "rule": "규칙",
   "rules": "규칙",
   "global": "전역",

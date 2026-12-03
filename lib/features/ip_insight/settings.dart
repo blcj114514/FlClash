@@ -51,7 +51,9 @@ class CustomProbeRule {
 
   factory CustomProbeRule.fromJson(Map<String, dynamic> json) {
     return CustomProbeRule(
-      id: (json['id'] as String?) ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      id:
+          (json['id'] as String?) ??
+          DateTime.now().microsecondsSinceEpoch.toString(),
       name: (json['name'] as String?) ?? 'Custom',
       url: (json['url'] as String?) ?? '',
       expectedMinStatus: (json['expectedMinStatus'] as num?)?.toInt() ?? 200,
@@ -112,6 +114,8 @@ class CustomProbeResult {
 @immutable
 class IpInsightSettings {
   const IpInsightSettings({
+    this.diagnosticsEnabled = false,
+    this.automaticDashboardChecks = false,
     this.guardEnabled = true,
     this.guardMinScore = 60,
     this.guardAnchorCountry,
@@ -119,6 +123,9 @@ class IpInsightSettings {
     this.abuseIpDbKey = '',
     this.ipqsKey = '',
     this.hideLowScoreNodes = false,
+    this.geekViewMode = false,
+    this.guardIncludeLeakHardening = true,
+    this.deployedGuardScriptId,
     this.customProbes = const [
       CustomProbeRule(
         id: 'preset_cursor',
@@ -135,6 +142,8 @@ class IpInsightSettings {
     ],
   });
 
+  final bool diagnosticsEnabled;
+  final bool automaticDashboardChecks;
   final bool guardEnabled;
   final int guardMinScore;
   final String? guardAnchorCountry;
@@ -142,12 +151,17 @@ class IpInsightSettings {
   final String abuseIpDbKey;
   final String ipqsKey;
   final bool hideLowScoreNodes;
+  final bool geekViewMode;
+  final bool guardIncludeLeakHardening;
+  final int? deployedGuardScriptId;
   final List<CustomProbeRule> customProbes;
 
   bool get hasAbuseIpDbKey => abuseIpDbKey.trim().isNotEmpty;
   bool get hasIpqsKey => ipqsKey.trim().isNotEmpty;
 
   IpInsightSettings copyWith({
+    bool? diagnosticsEnabled,
+    bool? automaticDashboardChecks,
     bool? guardEnabled,
     int? guardMinScore,
     String? guardAnchorCountry,
@@ -156,9 +170,16 @@ class IpInsightSettings {
     String? abuseIpDbKey,
     String? ipqsKey,
     bool? hideLowScoreNodes,
+    bool? geekViewMode,
+    bool? guardIncludeLeakHardening,
+    int? deployedGuardScriptId,
+    bool clearDeployedGuardScriptId = false,
     List<CustomProbeRule>? customProbes,
   }) {
     return IpInsightSettings(
+      diagnosticsEnabled: diagnosticsEnabled ?? this.diagnosticsEnabled,
+      automaticDashboardChecks:
+          automaticDashboardChecks ?? this.automaticDashboardChecks,
       guardEnabled: guardEnabled ?? this.guardEnabled,
       guardMinScore: guardMinScore ?? this.guardMinScore,
       guardAnchorCountry: clearAnchorCountry
@@ -168,11 +189,19 @@ class IpInsightSettings {
       abuseIpDbKey: abuseIpDbKey ?? this.abuseIpDbKey,
       ipqsKey: ipqsKey ?? this.ipqsKey,
       hideLowScoreNodes: hideLowScoreNodes ?? this.hideLowScoreNodes,
+      geekViewMode: geekViewMode ?? this.geekViewMode,
+      guardIncludeLeakHardening:
+          guardIncludeLeakHardening ?? this.guardIncludeLeakHardening,
+      deployedGuardScriptId: clearDeployedGuardScriptId
+          ? null
+          : (deployedGuardScriptId ?? this.deployedGuardScriptId),
       customProbes: customProbes ?? this.customProbes,
     );
   }
 
   Map<String, dynamic> toJson() => {
+    'diagnosticsEnabled': diagnosticsEnabled,
+    'automaticDashboardChecks': automaticDashboardChecks,
     'guardEnabled': guardEnabled,
     'guardMinScore': guardMinScore,
     'guardAnchorCountry': guardAnchorCountry,
@@ -180,6 +209,10 @@ class IpInsightSettings {
     'abuseIpDbKey': abuseIpDbKey,
     'ipqsKey': ipqsKey,
     'hideLowScoreNodes': hideLowScoreNodes,
+    'geekViewMode': geekViewMode,
+    'guardIncludeLeakHardening': guardIncludeLeakHardening,
+    if (deployedGuardScriptId != null)
+      'deployedGuardScriptId': deployedGuardScriptId,
     'customProbes': [for (final r in customProbes) r.toJson()],
   };
 
@@ -187,20 +220,29 @@ class IpInsightSettings {
     final rawProbes = json['customProbes'];
     final probes = rawProbes is List
         ? rawProbes
-            .whereType<Map>()
-            .map((e) => CustomProbeRule.fromJson(Map<String, dynamic>.from(e)))
-            .where((r) => r.url.isNotEmpty)
-            .toList()
+              .whereType<Map>()
+              .map(
+                (e) => CustomProbeRule.fromJson(Map<String, dynamic>.from(e)),
+              )
+              .where((r) => r.url.isNotEmpty)
+              .toList()
         : const IpInsightSettings().customProbes;
 
     return IpInsightSettings(
+      diagnosticsEnabled: json['diagnosticsEnabled'] == true,
+      automaticDashboardChecks: json['automaticDashboardChecks'] == true,
       guardEnabled: (json['guardEnabled'] as bool?) ?? true,
-      guardMinScore: (json['guardMinScore'] as num?)?.toInt().clamp(20, 95) ?? 60,
+      guardMinScore:
+          (json['guardMinScore'] as num?)?.toInt().clamp(20, 95) ?? 60,
       guardAnchorCountry: json['guardAnchorCountry'] as String?,
       cellularDataSaver: (json['cellularDataSaver'] as bool?) ?? true,
       abuseIpDbKey: (json['abuseIpDbKey'] as String?) ?? '',
       ipqsKey: (json['ipqsKey'] as String?) ?? '',
       hideLowScoreNodes: (json['hideLowScoreNodes'] as bool?) ?? false,
+      geekViewMode: (json['geekViewMode'] as bool?) ?? false,
+      guardIncludeLeakHardening:
+          (json['guardIncludeLeakHardening'] as bool?) ?? true,
+      deployedGuardScriptId: (json['deployedGuardScriptId'] as num?)?.toInt(),
       customProbes: probes,
     );
   }

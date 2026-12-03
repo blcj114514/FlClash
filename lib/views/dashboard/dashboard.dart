@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/ip_insight/ip_insight.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -75,6 +76,14 @@ class _DashboardViewState extends ConsumerState<DashboardView> {
           : appLocalizations.dashboard,
       actions: [
         if (!editing) const LiveStatusButton(),
+        if (!editing && !editable)
+          AppBarActionButton(
+            data: IconButtonData(
+              glyph: AppGlyphs.verified,
+              tooltip: IpInsightStrings.of(context).sheetTitle,
+              onPressed: () => showIpInsightSheet(context),
+            ),
+          ),
         if (editable && !editing)
           AppBarActionButton(
             data: IconButtonData(
@@ -211,10 +220,6 @@ class _DesktopDashboard extends StatelessWidget {
                 sized(controlHeight, row(switches)),
                 sized(
                   middleHeight,
-                  const RepaintBoundary(child: IpInsightCard()),
-                ),
-                sized(
-                  middleHeight,
                   row(const [(1, IntranetIpCard()), (1, ProfilesCard())]),
                 ),
                 sized(
@@ -242,21 +247,15 @@ class _DesktopDashboard extends StatelessWidget {
           sized(
             middleHeight,
             row([
-              (2, const IpInsightCard()),
+              (1, const IntranetIpCard()),
+              (1, const ProfilesCard()),
               (
-                2,
+                1,
                 ServiceStatusCard(
                   columns: column >= _servicePairColumnMin * scale ? 2 : 1,
                 ),
               ),
-            ]),
-          ),
-          sized(
-            middleHeight,
-            row(const [
-              (1, IntranetIpCard()),
-              (2, ProfilesCard()),
-              (1, MemoryInfo()),
+              (1, const MemoryInfo()),
             ]),
           ),
         ];
@@ -264,8 +263,8 @@ class _DesktopDashboard extends StatelessWidget {
             padding.vertical +
             topHeight +
             controlHeight +
-            middleHeight * 2 +
-            gap * 4;
+            middleHeight +
+            gap * 3;
         final tablesFit = constraints.maxHeight >= rowsHeight + tablesHeight;
         final fills = constraints.maxHeight >= rowsHeight + summaryHeight;
         return SingleChildScrollView(

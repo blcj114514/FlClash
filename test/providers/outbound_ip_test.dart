@@ -73,14 +73,17 @@ void main() {
     },
   );
 
-  test('pins the direct outbound while the proxy is off', () async {
-    when(() => core.outboundIp(any())).thenAnswer((_) async => _answer);
-    final container = build(proxied: false);
+  test(
+    'does not turn a routed lookup into DIRECT while the proxy is off',
+    () async {
+      final container = build(proxied: false);
 
-    container.read(outboundIpProbeProvider.notifier).watch(routedOutbound);
+      container.read(outboundIpProbeProvider.notifier).watch(routedOutbound);
 
-    expect((await asked()).proxyName, directOutbound);
-  });
+      await pumpEventQueue();
+      verifyNever(() => core.outboundIp(any()));
+    },
+  );
 
   test('looks a node up through itself', () async {
     when(() => core.outboundIp(any())).thenAnswer((_) async => _answer);

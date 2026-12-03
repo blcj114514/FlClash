@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/features/ip_insight/provider.dart';
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -97,6 +98,7 @@ void main() {
       overrides: [
         viewSizeProvider.overrideWithBuild((_, _) => const Size(400, 800)),
         appSettingProvider.overrideWithBuild((_, _) => settings),
+        automaticDashboardChecksProvider.overrideWithValue(true),
         runTimeProvider.overrideWithBuild((_, _) => started ? 1 : null),
         routeTrackerProvider.overrideWithBuild(
           (ref, _) => RouteState(
@@ -352,7 +354,7 @@ void main() {
     expect(find.text('All available'), findsNothing);
   });
 
-  testWidgets('checks the shown service directly while the proxy is off', (
+  testWidgets('does not check the shown service while the proxy is off', (
     tester,
   ) async {
     final asked = <ServiceCheckParams>[];
@@ -365,8 +367,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(asked.single.proxyName, directOutbound);
-    expect(find.text('45 ms'), findsOneWidget);
+    expect(asked, isEmpty);
+    expect(find.text('45 ms'), findsNothing);
   });
 
   Future<Finder> openCheckedSheet(
@@ -738,7 +740,9 @@ void main() {
     epoch = 2;
     ProviderScope.containerOf(tester.element(find.byType(ServiceStatusCard)))
         .read(routeTrackerProvider.notifier)
-        .applySnapshot(const RouteSnapshot(coreEpoch: 2, routeVersion: 1));
+        .applySnapshot(
+          const RouteSnapshot(coreEpoch: 2, routeVersion: 1, running: true),
+        );
     await tester.pumpAndSettle();
 
     expect(asked, ['google', 'google']);
@@ -1136,10 +1140,10 @@ void main() {
     await tester.pump(probeConfirmDelay);
     await tester.pump(commonDuration);
     expect(find.text('Check failed'), findsOneWidget);
-    expect(asked, [directOutbound, routedOutbound, routedOutbound]);
+    expect(asked, [routedOutbound, routedOutbound]);
 
     await tester.pump(const Duration(minutes: 1));
-    expect(asked, hasLength(3));
+    expect(asked, [routedOutbound, routedOutbound]);
     expect(find.text('Check failed'), findsOneWidget);
   });
 

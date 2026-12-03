@@ -356,6 +356,13 @@ class App {
     });
   }
 
+  Future<bool> consumeIpInsightWidgetRefresh() async {
+    return await methodChannel.invokeMethod<bool>(
+          'consumeIpInsightWidgetRefresh',
+        ) ??
+        false;
+  }
+
   Future<bool?> updateIpInsightWidget({
     required int score,
     required String grade,
@@ -373,6 +380,24 @@ class App {
       });
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<void> redactIpInsightWidget() async {
+    try {
+      await methodChannel.invokeMethod<bool>('redactIpInsightWidget');
+    } catch (error) {
+      commonPrint.log(
+        'IP Insight widget redaction failed: ${error.runtimeType}',
+      );
+    }
+  }
+
+  Future<void> refreshIpInsightWidget() async {
+    try {
+      await methodChannel.invokeMethod<bool>('refreshIpInsightWidget');
+    } catch (error) {
+      commonPrint.log('IP Insight widget update failed: ${error.runtimeType}');
     }
   }
 

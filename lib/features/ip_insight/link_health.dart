@@ -1,13 +1,20 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
+import 'package:fl_clash/core/controller.dart';
 import 'package:flutter/foundation.dart';
 
 enum LinkQualityGrade { excellent, good, unstable, poor }
 
-enum NatType { fullOrCone, symmetric, udpBlocked, unknown }
+enum NatType {
+  fullOrCone,
+  symmetric,
+  singleServer,
+  udpBlocked,
+  udpUnsupported,
+  unknown,
+}
 
 @immutable
 class LinkHealthReport {
@@ -26,6 +33,9 @@ class LinkHealthReport {
     this.downloadMbps,
     this.ttfbMs,
     this.stunMappedAddress,
+    this.stunMappedAddress2,
+    this.stunChains = const [],
+    this.testedViaProxy = false,
   });
 
   final DateTime checkedAt;
@@ -42,13 +52,18 @@ class LinkHealthReport {
   final LinkQualityGrade grade;
   final NatType natType;
   final String? stunMappedAddress;
+  final String? stunMappedAddress2;
+  final List<String> stunChains;
+  final bool testedViaProxy;
 }
 
 /// Runs real continuous RTT probes (jitter + packet loss), lightweight
-/// Cloudflare download throughput test (optional, 1.5 MB), and dual-server
-/// RFC 5389 STUN UDP NAT type detection.
+/// Cloudflare download throughput test (optional, 1.5 MB), and real proxy-routed
+/// RFC 5389 STUN UDP NAT type detection via Go Core (`probe.udpNat`).
 Future<LinkHealthReport> runLinkHealthCheck(
   Dio dio, {
+  CoreController? core,
+  String proxyName = '',
   int probeCount = 8,
   bool includeThroughput = true,
   CancelToken? cancelToken,
@@ -72,7 +87,9 @@ Future<LinkHealthReport> runLinkHealthCheck(
           )
           .timeout(const Duration(milliseconds: 3500));
       sw.stop();
-      if (res.statusCode != null && res.statusCode! >= 200 && res.statusCode! < 400) {
+      if (res.statusCode != null &&
+          res.statusCode! >= 200 &&
+          res.statusCode! < 400) {
         samples.add(sw.elapsedMilliseconds);
       } else {
         samples.add(null);
@@ -110,16 +127,19 @@ Future<LinkHealthReport> runLinkHealthCheck(
     }
   }
 
-  // Run lightweight throughput + STUN NAT probe in parallel.
+  // Run lightweight throughput + real proxy-routed STUN NAT probe in parallel.
   final extra = await Future.wait([
     includeThroughput
         ? _measureCloudflareThroughput(dio, cancelToken: cancelToken)
-        : Future<({double? mbps, int? ttfbMs})>.value((mbps: null, ttfbMs: null)),
-    _probeStunNatType(),
+        : Future<({double? mbps, int? ttfbMs})>.value((
+            mbps: null,
+            ttfbMs: null,
+          )),
+    _probeStunViaCore(core, proxyName: proxyName),
   ]);
 
   final throughput = extra[0] as ({double? mbps, int? ttfbMs});
-  final stun = extra[1] as ({NatType type, String? mapped});
+  final stun = extra[1] as StunOutcome;
 
   final grade = _gradeLink(
     lossPercent: lossPercent,
@@ -141,7 +161,10 @@ Future<LinkHealthReport> runLinkHealthCheck(
     ttfbMs: throughput.ttfbMs,
     grade: grade,
     natType: stun.type,
-    stunMappedAddress: stun.mapped,
+    stunMappedAddress: stun.mapped1,
+    stunMappedAddress2: stun.mapped2,
+    stunChains: stun.chains,
+    testedViaProxy: stun.viaProxy,
   );
 }
 
@@ -193,118 +216,65 @@ Future<({double? mbps, int? ttfbMs})> _measureCloudflareThroughput(
   return (mbps: null, ttfbMs: null);
 }
 
-/// Performs RFC 5389 STUN binding against two independent public STUN servers
-/// from the same local UDP port to distinguish Cone NAT vs Symmetric NAT.
-Future<({NatType type, String? mapped})> _probeStunNatType() async {
-  RawDatagramSocket? socket;
-  try {
-    socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    final first = await _stunBind(socket, 'stun.cloudflare.com', 3478);
-    if (first == null) {
-      return (type: NatType.udpBlocked, mapped: null);
-    }
-    final second = await _stunBind(socket, 'stun.l.google.com', 19302);
-    if (second == null) {
-      return (type: NatType.fullOrCone, mapped: '${first.ip}:${first.port}');
-    }
-    final sameMapping = first.ip == second.ip && first.port == second.port;
+typedef StunOutcome = ({
+  NatType type,
+  String? mapped1,
+  String? mapped2,
+  List<String> chains,
+  bool viaProxy,
+});
+
+/// Routes dual-server RFC 5389 STUN through FlClash Go Core's actual proxy
+/// outbound (`probe.udpNat`), never falling back to bypassing local OS sockets.
+Future<StunOutcome> _probeStunViaCore(
+  CoreController? core, {
+  String proxyName = '',
+}) async {
+  if (core == null) {
     return (
-      type: sameMapping ? NatType.fullOrCone : NatType.symmetric,
-      mapped: '${first.ip}:${first.port}',
+      type: NatType.unknown,
+      mapped1: null,
+      mapped2: null,
+      chains: const <String>[],
+      viaProxy: false,
     );
-  } catch (_) {
-    return (type: NatType.udpBlocked, mapped: null);
-  } finally {
-    socket?.close();
   }
-}
-
-Future<({String ip, int port})?> _stunBind(
-  RawDatagramSocket socket,
-  String host,
-  int port,
-) async {
   try {
-    final addresses = await InternetAddress.lookup(
-      host,
-      type: InternetAddressType.IPv4,
-    ).timeout(const Duration(seconds: 3));
-    if (addresses.isEmpty) return null;
-
-    final txId = Uint8List(12);
-    final rng = math.Random();
-    for (var i = 0; i < 12; i++) {
-      txId[i] = rng.nextInt(256);
-    }
-
-    // STUN Binding Request (20 bytes): Type 0x0001, Length 0, Magic Cookie 0x2112A442
-    final packet = Uint8List(20);
-    final bd = ByteData.sublistView(packet);
-    bd.setUint16(0, 0x0001);
-    bd.setUint16(2, 0x0000);
-    bd.setUint32(4, 0x2112A442);
-    packet.setRange(8, 20, txId);
-
-    final completer = Completer<({String ip, int port})?>();
-    late final StreamSubscription<RawSocketEvent> sub;
-    sub = socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      final datagram = socket.receive();
-      if (datagram == null || datagram.data.length < 20) return;
-      final parsed = _parseStunMappedAddress(datagram.data, txId);
-      if (parsed != null && !completer.isCompleted) {
-        completer.complete(parsed);
-      }
-    });
-
-    socket.send(packet, addresses.first, port);
-    try {
-      return await completer.future.timeout(
-        const Duration(milliseconds: 2200),
-        onTimeout: () => null,
-      );
-    } finally {
-      await sub.cancel();
-    }
+    final json = await core.probeUdpNat(proxyName: proxyName, timeoutMs: 5000);
+    return parseCoreUdpNatResult(json);
   } catch (_) {
-    return null;
+    return (
+      type: NatType.unknown,
+      mapped1: null,
+      mapped2: null,
+      chains: const <String>[],
+      viaProxy: true,
+    );
   }
 }
 
-({String ip, int port})? _parseStunMappedAddress(
-  Uint8List data,
-  Uint8List expectedTxId,
-) {
-  if (data.length < 20) return null;
-  final bd = ByteData.sublistView(data);
-  if (bd.getUint16(0) != 0x0101) return null; // Binding Success Response
-  if (bd.getUint32(4) != 0x2112A442) return null;
-  for (var i = 0; i < 12; i++) {
-    if (data[8 + i] != expectedTxId[i]) return null;
-  }
-
-  var offset = 20;
-  final msgLen = bd.getUint16(2);
-  final end = math.min(data.length, 20 + msgLen);
-  while (offset + 4 <= end) {
-    final attrType = bd.getUint16(offset);
-    final attrLen = bd.getUint16(offset + 2);
-    final valueStart = offset + 4;
-    if (valueStart + attrLen > end) break;
-
-    // 0x0020 XOR-MAPPED-ADDRESS, 0x0001 MAPPED-ADDRESS (IPv4 family == 0x01)
-    if ((attrType == 0x0020 || attrType == 0x0001) &&
-        attrLen >= 8 &&
-        data[valueStart + 1] == 0x01) {
-      final rawPort = bd.getUint16(valueStart + 2);
-      final rawIp = bd.getUint32(valueStart + 4);
-      final port = attrType == 0x0020 ? rawPort ^ 0x2112 : rawPort;
-      final ipInt = attrType == 0x0020 ? rawIp ^ 0x2112A442 : rawIp;
-      final ip =
-          '${(ipInt >> 24) & 0xff}.${(ipInt >> 16) & 0xff}.${(ipInt >> 8) & 0xff}.${ipInt & 0xff}';
-      return (ip: ip, port: port);
-    }
-    offset = valueStart + ((attrLen + 3) & ~3);
-  }
-  return null;
+@visibleForTesting
+StunOutcome parseCoreUdpNatResult(Map<String, dynamic> json) {
+  final rawType = (json['nat-type'] as String?) ?? 'unknown';
+  final type = switch (rawType) {
+    'cone' => NatType.fullOrCone,
+    'symmetric' => NatType.symmetric,
+    'single-server' => NatType.singleServer,
+    'udp-blocked' => NatType.udpBlocked,
+    'udp-unsupported' => NatType.udpUnsupported,
+    _ => NatType.unknown,
+  };
+  final rawChains = json['chains'];
+  final chains = rawChains is List
+      ? [for (final c in rawChains.whereType<String>()) c]
+      : const <String>[];
+  final m1 = json['mapped-address-1'] as String?;
+  final m2 = json['mapped-address-2'] as String?;
+  return (
+    type: type,
+    mapped1: m1 != null && m1.isNotEmpty ? m1 : null,
+    mapped2: m2 != null && m2.isNotEmpty ? m2 : null,
+    chains: List.unmodifiable(chains),
+    viaProxy: true,
+  );
 }

@@ -384,6 +384,35 @@ abstract class CoreHandlerInterface {
     );
   }
 
+  Future<Map<String, dynamic>> probeUdpNat({
+    String proxyName = '',
+    int timeoutMs = 5000,
+  }) {
+    return _query(
+      CoreMethod.probeUdpNat,
+      _json,
+      arguments: {'proxy-name': proxyName, 'timeout': timeoutMs},
+      timeout: coreGuardFor(timeoutMs, budgetFactor: 2),
+    );
+  }
+
+  Future<Map<String, dynamic>> probeAiRisk({
+    String proxyName = '',
+    String exitCountry = '',
+    int timeoutMs = 8000,
+  }) {
+    return _query(
+      CoreMethod.probeAiRisk,
+      _json,
+      arguments: {
+        'proxy-name': proxyName,
+        'exit-country': exitCountry,
+        'timeout': timeoutMs,
+      },
+      timeout: coreGuardFor(timeoutMs, budgetFactor: 3),
+    );
+  }
+
   Future<MitmCertificate?> getMitmCertificate() {
     return _find(CoreMethod.mitmCertificate, _model(MitmCertificate.fromJson));
   }

@@ -55,9 +55,9 @@ class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
     super.dispose();
   }
 
-  void _refresh(String? ip) {
+  void _refresh(String? ip, bool automatic) {
     _probe.refresh(const [routedOutbound]);
-    if (ip != null && ref.read(ipQualityProvider(ip)).hasError) {
+    if (automatic && ip != null && ref.read(ipQualityProvider(ip)).hasError) {
       ref.invalidate(ipQualityProvider(ip));
     }
   }
@@ -78,9 +78,10 @@ class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
     final ipInfo = entry.value;
     final phase = entry.phase;
     final failed = phase == ProbePhase.failed && ipInfo == null;
-    final qualityState = ipInfo == null
-        ? null
-        : ref.watch(ipQualityProvider(ipInfo.ip));
+    final automatic = ref.watch(automaticDashboardChecksProvider);
+    final qualityState = automatic && ipInfo != null
+        ? ref.watch(ipQualityProvider(ipInfo.ip))
+        : null;
     final quality = qualityState?.value;
     final qualityLoading =
         qualityState != null && quality == null && qualityState.isLoading;
@@ -178,7 +179,7 @@ class _CurrentOutboundCardState extends ConsumerState<CurrentOutboundCard> {
                         failed: failed,
                         loading: loading,
                         checking: phase == ProbePhase.probing || qualityLoading,
-                        onRefresh: () => _refresh(ipInfo?.ip),
+                        onRefresh: () => _refresh(ipInfo?.ip, automatic),
                         quality: quality,
                         active: isStart,
                         metrics: metrics,

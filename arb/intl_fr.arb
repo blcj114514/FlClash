@@ -1,4 +1,10 @@
 {
+  "ipInsightAllowDiagnostics": "Autoriser les vérifications IP manuelles",
+  "ipInsightAutomaticDashboard": "Vérifier automatiquement la réputation IP et les services du tableau de bord",
+  "ipInsightDiagnosticsOff": "La vérification IP est désactivée. Consultez les informations réseau dans les paramètres pour autoriser les vérifications manuelles.",
+  "ipInsightRouteRequired": "Démarrez le proxy local en mode Règles ou Global avant de lancer la vérification IP.",
+  "ipInsightNetworkDisclosure": "Les vérifications envoient votre IP de sortie ou les requêtes DNS dérivées à des services publics de réputation IP et DNS. La vérification complète contacte aussi les services de connectivité, de débit, STUN et les adresses personnalisées. Les règles du moteur peuvent sélectionner une route directe. La comparaison directe exige une confirmation distincte et révèle votre IP réseau à ipify. Activer cette option ne lance aucune vérification.",
+  "ipInsightInsufficientEvidence": "Données insuffisantes pour calculer un score",
   "rule": "Règle",
   "rules": "Règles",
   "global": "Global",

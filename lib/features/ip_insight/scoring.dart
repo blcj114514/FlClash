@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'models.dart';
 
 /// Aggregates multi-source verdicts into a deterministic 0–100 purity score,
-/// consensus IP classification, native/broadcast status, and detailed breakdown.
+/// consensus IP classification, native/broadcast status, DNSBL & Google CN
+/// penalties, and detailed score breakdown.
 IpInsightReport evaluateIpInsight({
   required String ip,
   required List<IpSourceVerdict> verdicts,
+  DnsblReport? dnsbl,
+  bool googleRedirectedToCn = false,
   DateTime? checkedAt,
   bool fromCache = false,
 }) {
@@ -54,10 +57,22 @@ IpInsightReport evaluateIpInsight({
     IpBroadcastKind.nativeIp || IpBroadcastKind.unknown => 0,
   };
 
+  final dnsblHits = dnsbl?.hitCount ?? 0;
+  final dnsblPenalty = dnsblHits > 0 ? -math.min(dnsblHits * 6, 15) : 0;
+  final googleCnPenalty = googleRedirectedToCn ? -8 : 0;
+
   var consensusBonus = 0;
-  if (ok.length >= 4 && weightedRisk <= 15 && !flags.hasAny) {
+  if (ok.length >= 4 &&
+      weightedRisk <= 15 &&
+      !flags.hasAny &&
+      dnsbl?.isClean == true &&
+      !googleRedirectedToCn) {
     consensusBonus = 4;
-  } else if (ok.length >= 3 && weightedRisk <= 25 && !flags.hasAny) {
+  } else if (ok.length >= 3 &&
+      weightedRisk <= 25 &&
+      !flags.hasAny &&
+      dnsbl?.isClean == true &&
+      !googleRedirectedToCn) {
     consensusBonus = 2;
   }
 
@@ -67,6 +82,8 @@ IpInsightReport evaluateIpInsight({
       riskPenalty +
       anonymityPenalty +
       broadcastPenalty +
+      dnsblPenalty +
+      googleCnPenalty +
       consensusBonus;
   final finalScore = ok.isEmpty ? 0 : rawScore.clamp(0, 100);
   final grade = gradeForScore(finalScore);
@@ -89,6 +106,8 @@ IpInsightReport evaluateIpInsight({
       riskPenalty: riskPenalty,
       anonymityPenalty: anonymityPenalty,
       broadcastPenalty: broadcastPenalty,
+      dnsblPenalty: dnsblPenalty,
+      googleCnPenalty: googleCnPenalty,
       consensusBonus: consensusBonus,
       weightedRiskScore: weightedRisk,
       finalScore: finalScore,
@@ -96,6 +115,8 @@ IpInsightReport evaluateIpInsight({
     flags: flags,
     verdicts: List.unmodifiable(verdicts),
     checkedAt: checkedAt ?? DateTime.now(),
+    dnsbl: dnsbl,
+    googleRedirectedToCn: googleRedirectedToCn,
     fromCache: fromCache,
   );
 }
@@ -129,17 +150,22 @@ IpNetworkKind _resolveNetworkKind(List<IpSourceVerdict> ok) {
   }
 
   // Prefer explicit hosting classification when multiple independent sources
-  // agree on datacenter/hosting, preventing inferred residential fallbacks from
-  // masking IDC subnets.
+  // agree on datacenter/hosting, while avoiding overriding explicit business,
+  // mobile, or residential verdicts from authoritative databases.
   final hostingVotes = ok
       .where((v) => v.networkKind == IpNetworkKind.hosting || v.isHosting)
       .length;
-  final residentialExplicit = ok
+  final nonHostingExplicit = ok
       .where(
-        (v) => v.networkKind == IpNetworkKind.residential && !v.inferredType,
+        (v) =>
+            !v.inferredType &&
+            (v.networkKind == IpNetworkKind.residential ||
+                v.networkKind == IpNetworkKind.business ||
+                v.networkKind == IpNetworkKind.mobile ||
+                v.networkKind == IpNetworkKind.education),
       )
       .length;
-  if (hostingVotes >= 2 && residentialExplicit == 0) {
+  if (hostingVotes >= 2 && nonHostingExplicit == 0) {
     return IpNetworkKind.hosting;
   }
 
@@ -184,19 +210,51 @@ IpBroadcastKind _resolveBroadcastKind(
   if (broadcastVotes == 0 && nativeVotes == 0) {
     return IpBroadcastKind.unknown;
   }
-  return broadcastVotes >= nativeVotes
+  // Exact tie (e.g. 2 vs 2) stays unknown rather than falsely penalizing.
+  if (broadcastVotes == nativeVotes) {
+    return IpBroadcastKind.unknown;
+  }
+  return broadcastVotes > nativeVotes
       ? IpBroadcastKind.broadcast
       : IpBroadcastKind.nativeIp;
 }
 
+/// Weighted multi-source consensus for risk flags:
+/// - `isTor` stays high-sensitivity (single reliable hit triggers).
+/// - `isAbuser`, `isProxy`, `isVpn`, `isCompromised`, `isScraper` require
+///   either weighted consensus >= threshold (preventing a single noisy free DB
+///   like `ip-api.com` from vetoing 5 clean sources), an authoritative BYOK
+///   source (`AbuseIPDB` / `IPQS`), or single-source evaluation (`ok.length == 1`).
 IpRiskFlags _resolveFlags(List<IpSourceVerdict> ok) {
+  if (ok.isEmpty) return const IpRiskFlags();
+
+  bool consensusFlag(
+    bool Function(IpSourceVerdict v) pick, {
+    double threshold = 1.5,
+    bool allowAuthoritativeSingle = true,
+  }) {
+    if (ok.length == 1) return pick(ok.first);
+    var weightSum = 0.0;
+    for (final v in ok) {
+      if (!pick(v)) continue;
+      if (allowAuthoritativeSingle && v.source.requiresKey) {
+        return true;
+      }
+      weightSum += v.source.weight;
+    }
+    return weightSum >= threshold;
+  }
+
   return IpRiskFlags(
-    isProxy: ok.any((v) => v.isProxy),
-    isVpn: ok.any((v) => v.isVpn),
     isTor: ok.any((v) => v.isTor),
-    isAbuser: ok.any((v) => v.isAbuser),
-    isCompromised: ok.any((v) => v.isCompromised),
-    isScraper: ok.any((v) => v.isScraper),
+    isAbuser: consensusFlag((v) => v.isAbuser, threshold: 1.0),
+    isCompromised: consensusFlag((v) => v.isCompromised, threshold: 1.2),
+    isScraper: consensusFlag((v) => v.isScraper, threshold: 1.2),
+    isProxy: consensusFlag(
+      (v) => v.isProxy,
+      threshold: ok.length <= 2 ? 1.1 : 1.5,
+    ),
+    isVpn: consensusFlag((v) => v.isVpn, threshold: ok.length <= 2 ? 1.1 : 1.5),
   );
 }
 

@@ -9,6 +9,30 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
+  String get ipInsightAllowDiagnostics =>
+      'Permitir comprobaciones manuales de IP';
+
+  @override
+  String get ipInsightAutomaticDashboard =>
+      'Comprobar automáticamente la reputación IP y los servicios del panel';
+
+  @override
+  String get ipInsightDiagnosticsOff =>
+      'La comprobación de IP está desactivada. Revisa el aviso de red en Ajustes para permitir comprobaciones manuales.';
+
+  @override
+  String get ipInsightRouteRequired =>
+      'Inicia el proxy local en modo Reglas o Global antes de comprobar la IP.';
+
+  @override
+  String get ipInsightNetworkDisclosure =>
+      'Las comprobaciones envían tu IP de salida o consultas DNS derivadas a servicios públicos de reputación de IP y DNS. La comprobación completa también contacta con servicios de conectividad, velocidad, STUN y destinos personalizados. Las reglas del núcleo pueden elegir una ruta directa. La comparación directa exige confirmación por separado y revela tu IP de red a ipify. Activar esta opción no inicia una comprobación.';
+
+  @override
+  String get ipInsightInsufficientEvidence =>
+      'Datos insuficientes para calcular una puntuación';
+
+  @override
   String get rule => 'Regla';
 
   @override

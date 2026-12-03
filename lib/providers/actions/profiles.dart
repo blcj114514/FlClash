@@ -418,6 +418,32 @@ class ProfilesAction extends _$ProfilesAction {
     );
   }
 
+  /// Sequential import for first-run seeding: profiles land in [links] order,
+  /// unlike [addProfilesFromLinks] whose concurrent downloads finish in
+  /// arbitrary order. A failed link is skipped so the rest still import.
+  Future<void> importProfilesInOrder(List<String> links) async {
+    await globalState.loadingRun(
+      tag: LoadingTag.profiles,
+      () async {
+        for (final link in links) {
+          try {
+            final profile = await (link.isShareLink
+                ? _fromShareLinks(Profile.normal(), [link])
+                : _withAgeSecretKey(Profile.normal(url: link), _download));
+            putProfile(profile);
+          } catch (e, s) {
+            commonPrint.log(
+              'Seed import failed for ${Uri.tryParse(link)?.host ?? 'link'}: '
+              '${compactError(e)}, $s',
+              logLevel: LogLevel.warning,
+            );
+          }
+        }
+      },
+      title: currentAppLocalizations.addProfile,
+    );
+  }
+
   Future<Profile> _download(Profile profile) {
     return profile.update(
       validate: (path, key) => _core.validateProfile(path, key),

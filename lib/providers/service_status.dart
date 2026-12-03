@@ -27,9 +27,10 @@ class ServiceStatus extends _$ServiceStatus
     ServiceTarget target,
     RouteState route,
   ) async {
+    if (!route.proxied) return {target: const ProbeAnswer(timedOut: true)};
     final checks = await checkServices(
       ref.read(coreHandlerProvider),
-      proxyName: route.proxied ? '' : directOutbound,
+      proxyName: routedOutbound,
       targets: [target],
     );
     final check = checks[target];

@@ -11,3 +11,7 @@ Simple Icons 13.0.0 carries no Disney+ icon; it is a generic streaming mark, not
 a reproduction of any Disney brand asset.
 
 Brand names and marks belong to their respective owners.
+
+The Copilot, Grok and Perplexity probe entries use original, generic
+assistant, chat and search glyphs distributed under this project's GPLv3.
+The glyphs do not reproduce the corresponding service logos.

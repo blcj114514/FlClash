@@ -9,6 +9,28 @@ class AppLocalizationsRu extends AppLocalizations {
   AppLocalizationsRu([String locale = 'ru']) : super(locale);
 
   @override
+  String get ipInsightAllowDiagnostics => 'Разрешить ручную проверку IP';
+
+  @override
+  String get ipInsightAutomaticDashboard =>
+      'Автоматически проверять репутацию IP и доступность сервисов';
+
+  @override
+  String get ipInsightDiagnosticsOff =>
+      'Проверка IP отключена. Ознакомьтесь с описанием сетевых запросов в настройках.';
+
+  @override
+  String get ipInsightRouteRequired =>
+      'Перед проверкой запустите локальный прокси в режиме правил или глобальном режиме.';
+
+  @override
+  String get ipInsightNetworkDisclosure =>
+      'Проверки передают выходной IP или производные DNS-запросы публичным службам репутации IP и DNS. Полная проверка также обращается к службам доступности, скорости, STUN и настроенным адресам. Правила ядра могут выбрать прямой маршрут. Сравнение с прямым подключением требует отдельного подтверждения и раскрывает сетевой IP сервису ipify. Переключатель сам не запускает проверку.';
+
+  @override
+  String get ipInsightInsufficientEvidence => 'Недостаточно данных для оценки';
+
+  @override
   String get rule => 'Правило';
 
   @override

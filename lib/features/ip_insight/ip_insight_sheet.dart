@@ -24,8 +24,13 @@ import 'provider.dart';
 import 'report_exporter.dart';
 import 'score_gauge.dart';
 import 'settings.dart';
+import 'source_matrix.dart';
+import 'workbench_dialog.dart';
 
 Future<void> showIpInsightSheet(BuildContext context, {int initialTab = 0}) {
+  if (MediaQuery.sizeOf(context).width >= 900) {
+    return showIpInsightWorkbench(context, initialTab: initialTab);
+  }
   return showNestedSheet<void>(
     context,
     builder: (_) => IpInsightSheet(initialTab: initialTab),
@@ -57,6 +62,7 @@ class _IpInsightSheetState extends ConsumerState<IpInsightSheet> {
     final md = exportSanitizedMarkdown(
       report: report,
       serviceChecks: checks,
+      aiRisk: insight.aiRisk,
       leakReport: insight.leakReport,
       linkReport: insight.linkReport,
       customResults: insight.customResults,
@@ -69,12 +75,19 @@ class _IpInsightSheetState extends ConsumerState<IpInsightSheet> {
   Widget build(BuildContext context) {
     final strings = IpInsightStrings.of(context);
     final scheme = context.colorScheme;
+    final enabled = ref.watch(
+      ipInsightSettingsProvider.select(
+        (settings) => settings.diagnosticsEnabled,
+      ),
+    );
+    final routeReady = ref.watch(ipInsightRouteReadyProvider);
     final insight = ref.watch(ipInsightProvider);
     final batchScan = ref.watch(ipInsightBatchScanProvider);
     final serviceState = ref.watch(serviceStatusProvider);
     final anyToolLoading = ToolCategory.allTargets.any(serviceState.isLoading);
     final isLoading =
         insight.isEvaluating ||
+        insight.isCheckingAiRisk ||
         insight.isCheckingLeak ||
         insight.isCheckingLink ||
         anyToolLoading;
@@ -111,8 +124,11 @@ class _IpInsightSheetState extends ConsumerState<IpInsightSheet> {
             glyph: AppGlyphs.refresh,
             tooltip: strings.recheck,
             isLoading: isLoading,
-            onPressed: () =>
-                ref.read(ipInsightProvider.notifier).runFullCheckup(),
+            onPressed: !enabled
+                ? () => setState(() => _tab = 4)
+                : !routeReady
+                ? null
+                : () => ref.read(ipInsightProvider.notifier).runFullCheckup(),
           ),
         ),
       ],
@@ -134,12 +150,12 @@ class _IpInsightSheetState extends ConsumerState<IpInsightSheet> {
               child: KeyedSubtree(
                 key: ValueKey(_tab),
                 child: switch (_tab) {
-                  0 => _OverviewTab(
+                  0 => IpInsightOverviewContent(
                     insight: insight,
                     serviceState: serviceState,
                     onJumpTab: (idx) => setState(() => _tab = idx),
                   ),
-                  1 => _LeakAndLinkTab(insight: insight),
+                  1 => IpInsightLeakLinkContent(insight: insight),
                   2 => const BatchScannerTab(),
                   3 => GuardAndHistoryTab(insight: insight),
                   _ => const SettingsAndCustomTab(),
@@ -179,17 +195,14 @@ class _SheetTabStrip extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
       child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: colors.tone,
-          shape: AppShape.full,
-        ),
+        decoration: ShapeDecoration(color: colors.tone, shape: AppShape.full),
         child: SizedBox(
           height: 44,
-          child: ListView.separated(
+          child: PrismListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.all(4),
             itemCount: tabs.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 4),
+            gap: 4,
             itemBuilder: (context, index) {
               final tab = tabs[index];
               final active = index == selected;
@@ -240,8 +253,9 @@ class _SheetTabStrip extends StatelessWidget {
   }
 }
 
-class _OverviewTab extends ConsumerWidget {
-  const _OverviewTab({
+class IpInsightOverviewContent extends ConsumerWidget {
+  const IpInsightOverviewContent({
+    super.key,
     required this.insight,
     required this.serviceState,
     required this.onJumpTab,
@@ -254,10 +268,13 @@ class _OverviewTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = IpInsightStrings.of(context);
+    final settings = ref.watch(ipInsightSettingsProvider);
+    final routeReady = ref.watch(ipInsightRouteReadyProvider);
     final hideIp = ref.watch(
       appSettingProvider.select((state) => state.hideIp),
     );
     final report = insight.report;
+    final canRun = settings.diagnosticsEnabled && routeReady;
 
     final aiAvail = ToolCategory.ai.targets
         .where(
@@ -270,6 +287,18 @@ class _OverviewTab extends ConsumerWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + context.bottomInset),
       children: [
+        if (!canRun)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Text(
+              settings.diagnosticsEnabled
+                  ? context.appLocalizations.ipInsightRouteRequired
+                  : context.appLocalizations.ipInsightDiagnosticsOff,
+              style: AppTextStyle.footnote
+                  .of(context)
+                  .copyWith(color: context.colorScheme.onSurfaceVariant),
+            ),
+          ),
         _HeroScoreCard(
           insight: insight,
           hideIp: hideIp,
@@ -277,36 +306,50 @@ class _OverviewTab extends ConsumerWidget {
           aiTotal: ToolCategory.ai.targets.length,
           onJumpTab: onJumpTab,
         ),
+        const SizedBox(height: 12),
+        if (canRun)
+          AiDeepRiskCard(
+            aiRisk: insight.aiRisk,
+            loading: insight.isCheckingAiRisk,
+            onRefresh: () =>
+                ref.read(ipInsightProvider.notifier).runAiRiskDiagnostics(),
+          ),
         if (report != null) ...[
           const SizedBox(height: 12),
-          _SectionHeader(
-            glyph: AppGlyphs.sparkle,
-            title: strings.sectionScoreBreakdown,
-            trailing: DashboardChip(
-              label: '${report.score} / 100',
-              tone: purityChipToneOf(report.grade),
+          DnsblAndSubnetCard(report: report, hideIp: hideIp),
+          const SizedBox(height: 12),
+          if (report.hasScore) ...[
+            _SectionHeader(
+              glyph: AppGlyphs.sparkle,
+              title: strings.sectionScoreBreakdown,
+              trailing: DashboardChip(
+                label: '${report.score} / 100',
+                tone: purityChipToneOf(report.grade),
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          _ScoreBreakdownCard(breakdown: report.breakdown),
+            const SizedBox(height: 8),
+            _ScoreBreakdownCard(breakdown: report.breakdown),
+          ] else
+            Text(context.appLocalizations.ipInsightInsufficientEvidence),
           generateSection(
             title: strings.sectionOverview,
             items: _buildProfileRows(context, strings, report, hideIp),
           ),
         ],
-        for (final category in ToolCategory.values) ...[
-          const SizedBox(height: 14),
-          _ToolCategorySection(
-            category: category,
-            serviceState: serviceState,
-            onRecheckCategory: () => ref
-                .read(serviceStatusProvider.notifier)
-                .refresh(category.targets),
-            onRecheckTarget: (target) => ref
-                .read(serviceStatusProvider.notifier)
-                .refresh([target]),
-          ),
-        ],
+        if (canRun)
+          for (final category in ToolCategory.values) ...[
+            const SizedBox(height: 14),
+            _ToolCategorySection(
+              category: category,
+              serviceState: serviceState,
+              onRecheckCategory: () => ref
+                  .read(ipInsightProvider.notifier)
+                  .refreshServices(category.targets),
+              onRecheckTarget: (target) => ref
+                  .read(ipInsightProvider.notifier)
+                  .refreshServices([target]),
+            ),
+          ],
         if (insight.customResults.isNotEmpty)
           generateSection(
             title: strings.sectionCustomProbes,
@@ -315,15 +358,37 @@ class _OverviewTab extends ConsumerWidget {
                 _CustomProbeResultRow(result: item),
             ],
           ),
-        if (report != null)
-          generateSection(
+        if (report != null) ...[
+          const SizedBox(height: 14),
+          _SectionHeader(
+            glyph: AppGlyphs.dns,
             title:
-                '${strings.sectionSources} (${report.succeededSourceCount}/${report.verdicts.length})',
-            items: [
-              for (final verdict in report.verdicts)
-                _SourceVerdictRow(verdict: verdict),
-            ],
+                '${settings.geekViewMode ? strings.sectionSourceMatrix : strings.sectionSources} (${report.succeededSourceCount}/${report.verdicts.length})',
+            trailing: PressRegion(
+              onTap: () => ref
+                  .read(ipInsightSettingsProvider.notifier)
+                  .update((s) => s.copyWith(geekViewMode: !s.geekViewMode)),
+              shape: AppShape.full,
+              overlay: PressRegion.hoverOverlay,
+              child: DashboardChip(
+                label: settings.geekViewMode
+                    ? strings.compactViewLabel
+                    : strings.geekViewLabel,
+                tone: DashboardChipTone.ok,
+              ),
+            ),
           ),
+          const SizedBox(height: 8),
+          if (settings.geekViewMode)
+            MultiSourceRiskMatrix(verdicts: report.verdicts)
+          else
+            generateSection(
+              items: [
+                for (final verdict in report.verdicts)
+                  _SourceVerdictRow(verdict: verdict),
+              ],
+            ),
+        ],
       ],
     );
   }
@@ -492,7 +557,7 @@ class _HeroScoreCard extends StatelessWidget {
     final leak = insight.leakReport;
     final link = insight.linkReport;
 
-    final accent = report != null
+    final accent = report != null && report.hasScore
         ? purityColorOf(context, report.grade)
         : scheme.primary;
     final cardSurface = Color.alphaBlend(
@@ -555,8 +620,8 @@ class _HeroScoreCard extends StatelessWidget {
                   spacing: 16,
                   children: [
                     PurityScoreGauge(
-                      score: report?.score,
-                      grade: report?.grade,
+                      score: report?.estimatedScore,
+                      grade: report?.estimatedGrade,
                       size: 86,
                       strokeWidth: 7,
                       loading: insight.isEvaluating,
@@ -571,7 +636,7 @@ class _HeroScoreCard extends StatelessWidget {
                             runSpacing: 6,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              if (report != null)
+                              if (report != null && report.hasScore)
                                 DashboardChip(
                                   label: strings.gradeLabel(report.grade),
                                   tone: purityChipToneOf(report.grade),
@@ -653,7 +718,11 @@ class _HeroScoreCard extends StatelessWidget {
                           ),
                           Text(
                             report != null
-                                ? strings.gradeHint(report.grade)
+                                ? report.hasScore
+                                      ? strings.gradeHint(report.grade)
+                                      : context
+                                            .appLocalizations
+                                            .ipInsightInsufficientEvidence
                                 : insight.error ?? strings.cardDescription,
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -779,13 +848,7 @@ class _ScoreBreakdownCard extends StatelessWidget {
     final scheme = context.colorScheme;
 
     final factors = [
-      (
-        strings.breakdownBase,
-        breakdown.baseScore,
-        100,
-        scheme.primary,
-        false,
-      ),
+      (strings.breakdownBase, breakdown.baseScore, 100, scheme.primary, false),
       (
         strings.breakdownNetwork,
         breakdown.networkAdjustment,
@@ -818,6 +881,22 @@ class _ScoreBreakdownCard extends StatelessWidget {
         breakdown.broadcastPenalty < 0 ? scheme.warning : scheme.success,
         true,
       ),
+      if (breakdown.dnsblPenalty < 0)
+        (
+          strings.breakdownDnsbl,
+          breakdown.dnsblPenalty,
+          15,
+          scheme.error,
+          true,
+        ),
+      if (breakdown.googleCnPenalty < 0)
+        (
+          strings.breakdownGoogleCn,
+          breakdown.googleCnPenalty,
+          12,
+          scheme.error,
+          true,
+        ),
       (
         strings.breakdownConsensus,
         breakdown.consensusBonus,
@@ -853,7 +932,7 @@ class _ScoreBreakdownCard extends StatelessWidget {
                 ),
                 Expanded(
                   flex: 4,
-                  child: ClipRRect(
+                  child: ClipRSuperellipse(
                     borderRadius: BorderRadius.circular(4),
                     child: SizedBox(
                       height: 6,
@@ -874,9 +953,7 @@ class _ScoreBreakdownCard extends StatelessWidget {
                 SizedBox(
                   width: 38,
                   child: Text(
-                    signed
-                        ? (val > 0 ? '+$val' : '$val')
-                        : '$val',
+                    signed ? (val > 0 ? '+$val' : '$val') : '$val',
                     textAlign: TextAlign.end,
                     style: AppTextStyle.footnote
                         .of(context, emphasized: true)
@@ -939,7 +1016,9 @@ class _ToolCategorySection extends StatelessWidget {
             spacing: 6,
             children: [
               DashboardChip(
-                label: checked == 0 ? '—/${targets.length}' : '$avail/${targets.length}',
+                label: checked == 0
+                    ? '—/${targets.length}'
+                    : '$avail/${targets.length}',
                 tone: checked == 0
                     ? DashboardChipTone.idle
                     : avail == targets.length
@@ -1179,8 +1258,8 @@ class _ToolTile extends StatelessWidget {
   }
 }
 
-class _LeakAndLinkTab extends ConsumerWidget {
-  const _LeakAndLinkTab({required this.insight});
+class IpInsightLeakLinkContent extends ConsumerWidget {
+  const IpInsightLeakLinkContent({super.key, required this.insight});
 
   final IpInsightState insight;
 
@@ -1191,6 +1270,9 @@ class _LeakAndLinkTab extends ConsumerWidget {
     final colors = DashboardColors.of(context);
     final leak = insight.leakReport;
     final link = insight.linkReport;
+    final hideIp = ref.watch(appSettingProvider.select((s) => s.hideIp));
+    String shown(String? ip) =>
+        ip == null ? '—' : (hideIp ? maskIpAddress(ip) : ip);
     final busyBoth = insight.isCheckingLeak || insight.isCheckingLink;
 
     final leakColor = switch (leak?.level) {
@@ -1207,8 +1289,8 @@ class _LeakAndLinkTab extends ConsumerWidget {
     };
     final natColor = switch (link?.natType) {
       NatType.fullOrCone => scheme.success,
-      NatType.symmetric => scheme.warning,
-      NatType.udpBlocked => scheme.error,
+      NatType.symmetric || NatType.singleServer => scheme.warning,
+      NatType.udpBlocked || NatType.udpUnsupported => scheme.error,
       _ => scheme.onSurfaceVariant,
     };
 
@@ -1266,8 +1348,14 @@ class _LeakAndLinkTab extends ConsumerWidget {
               child: _DiagKpiCard(
                 glyph: AppGlyphs.dns,
                 title: strings.kpiNat,
-                value: link != null ? strings.natTypeLabelOf(link.natType) : '—',
-                sub: 'RFC 5389 STUN',
+                value: link != null
+                    ? strings.natTypeLabelOf(link.natType)
+                    : '—',
+                sub: link?.testedViaProxy == true
+                    ? (link!.stunChains.isNotEmpty
+                          ? 'Proxy · ${link.stunChains.first}'
+                          : 'Go Core STUN')
+                    : 'RFC 5389 STUN',
                 accent: natColor,
               ),
             ),
@@ -1285,10 +1373,10 @@ class _LeakAndLinkTab extends ConsumerWidget {
                     ? null
                     : () {
                         final ctrl = ref.read(ipInsightProvider.notifier);
-                        ctrl.runLeakDiagnostics();
+                        _runLeakWithConsent(context, ctrl, strings);
                         ctrl.runLinkDiagnostics(includeThroughput: true);
                       },
-                icon: const GlyphIcon(AppGlyphs.bolt, size: 16),
+                icon: const GlyphIcon(AppGlyphs.bolt, size: 16, fill: 1),
                 label: Text(
                   busyBoth ? strings.checking : strings.runBothDiagBtn,
                 ),
@@ -1301,9 +1389,11 @@ class _LeakAndLinkTab extends ConsumerWidget {
                 glyph: AppGlyphs.verified,
                 onPressed: insight.isCheckingLeak
                     ? null
-                    : () => ref
-                          .read(ipInsightProvider.notifier)
-                          .runLeakDiagnostics(),
+                    : () => _runLeakWithConsent(
+                        context,
+                        ref.read(ipInsightProvider.notifier),
+                        strings,
+                      ),
               ),
             ),
             Expanded(
@@ -1353,15 +1443,19 @@ class _LeakAndLinkTab extends ConsumerWidget {
               DetailRow(
                 title: strings.dnsLeakLabel,
                 value: Text(
-                  leak.dnsGeo ?? leak.dnsIp ?? '—',
+                  leak.dnsGeo ?? shown(leak.dnsIp),
                   style: TextStyle(
-                    color: leak.dnsLeakDetected ? scheme.error : scheme.success,
+                    color: leak.dnsLeakDetected
+                        ? scheme.error
+                        : (leak.hasDnsEvidence
+                              ? scheme.success
+                              : scheme.onSurfaceVariant),
                   ),
                 ),
               ),
               DetailRow(
                 title: strings.ipv4ExitLabel,
-                copyText: leak.ipv4,
+                copyText: hideIp ? null : leak.ipv4,
                 value: Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 5,
@@ -1372,15 +1466,17 @@ class _LeakAndLinkTab extends ConsumerWidget {
                         style: TextStyle(fontFamily: FontFamily.twEmoji.value),
                       ),
                     Text(
-                      leak.ipv4 ?? '—',
-                      style: AppTextStyle.subheadline.of(context).toJetBrainsMono,
+                      shown(leak.ipv4),
+                      style: AppTextStyle.subheadline
+                          .of(context)
+                          .toJetBrainsMono,
                     ),
                   ],
                 ),
               ),
               DetailRow(
                 title: strings.ipv6ExitLabel,
-                copyText: leak.ipv6,
+                copyText: hideIp ? null : leak.ipv6,
                 value: leak.ipv6 == null
                     ? const Text('—')
                     : Row(
@@ -1396,7 +1492,7 @@ class _LeakAndLinkTab extends ConsumerWidget {
                             ),
                           Flexible(
                             child: Text(
-                              leak.ipv6!,
+                              shown(leak.ipv6),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: AppTextStyle.footnote
@@ -1412,6 +1508,42 @@ class _LeakAndLinkTab extends ConsumerWidget {
                         ],
                       ),
               ),
+              DetailRow(
+                title: strings.directBaselineLabel,
+                value: Text(
+                  'v4 ${shown(leak.directIpv4)} · v6 ${shown(leak.directIpv6)}',
+                  style: TextStyle(
+                    color: leak.ipv6DirectEscapeDetected
+                        ? scheme.error
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (leak.localTimezoneOffsetHours != null)
+                DetailRow(
+                  title: strings.timezoneLabel,
+                  value: Text(
+                    'UTC${leak.localTimezoneOffsetHours! >= 0 ? '+${leak.localTimezoneOffsetHours}' : '${leak.localTimezoneOffsetHours}'}'
+                    '${leak.expectedTimezoneHint != null ? ' vs ${leak.expectedTimezoneHint}' : ''}',
+                    style: TextStyle(
+                      color: leak.timezoneMismatchDetected
+                          ? scheme.warning
+                          : scheme.success,
+                    ),
+                  ),
+                ),
+              if (leak.configSnapshot case final cfg?)
+                DetailRow(
+                  title: strings.configAuditLabel,
+                  value: Text(
+                    'TUN ${cfg.tunEnabled ? 'ON' : 'OFF'} · '
+                    'DNS ${cfg.fakeIpMode ? 'Fake-IP' : (cfg.dnsEnabled ? 'Redir' : 'Default')} · '
+                    'IPv6 ${cfg.ipv6Enabled ? 'ON' : 'OFF'}',
+                    style: TextStyle(
+                      color: cfg.tunEnabled ? scheme.success : scheme.warning,
+                    ),
+                  ),
+                ),
               DetailRow(
                 title: strings.cfEdgeLabel,
                 value: Text(
@@ -1517,6 +1649,37 @@ class _LeakAndLinkTab extends ConsumerWidget {
           ),
       ],
     );
+  }
+}
+
+Future<void> _runLeakWithConsent(
+  BuildContext context,
+  IpInsightController ctrl,
+  IpInsightStrings strings,
+) async {
+  final direct = await dialogs.showCommonDialog<bool>(
+    context: context,
+    child: AlertDialog(
+      title: strings.zh ? '直连对照' : 'Direct baseline',
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(strings.zh ? '仅检测代理' : 'Routed only'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(strings.zh ? '包含直连对照' : 'Include direct baseline'),
+        ),
+      ],
+      child: Text(
+        strings.zh
+            ? '直连对照会绕过应用层代理，向 ipify 公开当前网络出口 IP。你也可以只检测代理通道。'
+            : 'A direct baseline skips the app-level proxy and discloses your network exit IP to ipify. You can check only the routed connection instead.',
+      ),
+    ),
+  );
+  if (direct != null && context.mounted) {
+    await ctrl.runLeakDiagnostics(includeDirectBaseline: direct);
   }
 }
 
@@ -1682,7 +1845,6 @@ class _RttChartCard extends StatelessWidget {
                                   .of(context)
                                   .toTabular
                                   .copyWith(
-                                    fontSize: 10,
                                     color: ms == null
                                         ? scheme.error
                                         : scheme.onSurfaceVariant,
@@ -1712,10 +1874,7 @@ class _MiniStatTag extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = DashboardColors.of(context);
     return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: colors.tone,
-        shape: AppShape.full,
-      ),
+      decoration: ShapeDecoration(color: colors.tone, shape: AppShape.full),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Text(
@@ -1771,9 +1930,7 @@ class _CustomProbeResultRow extends StatelessWidget {
     final color = result.available ? scheme.success : scheme.error;
     final status = result.available
         ? 'HTTP ${result.statusCode} · ${result.latencyMs ?? '--'}ms'
-        : (result.statusCode != null
-              ? 'HTTP ${result.statusCode}'
-              : 'Failed');
+        : (result.statusCode != null ? 'HTTP ${result.statusCode}' : 'Failed');
     return ListItem(
       title: Row(
         spacing: 8,
@@ -1908,7 +2065,7 @@ class _SourceVerdictRow extends StatelessWidget {
             ],
           ),
           if (verdict.succeeded && risk != null)
-            ClipRRect(
+            ClipRSuperellipse(
               borderRadius: BorderRadius.circular(3),
               child: SizedBox(
                 height: 4,

@@ -2,7 +2,6 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/features/ip_insight/ip_insight.dart';
 import 'package:fl_clash/providers/config.dart';
-import 'package:fl_clash/providers/outbound_ip.dart';
 import 'package:fl_clash/providers/routed_probe.dart';
 import 'package:fl_clash/providers/service_status.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -18,39 +17,11 @@ import 'card.dart';
 /// Native FlClash Dashboard widget presenting multi-source IP quality score,
 /// IP attributes (Residential/Business/IDC, Native/Broadcast), Leak/Link status,
 /// AI Guard status, and grouped AI/Streaming/General tool unlock summaries.
-class IpInsightCard extends ConsumerStatefulWidget {
+class IpInsightCard extends ConsumerWidget {
   const IpInsightCard({super.key});
 
   @override
-  ConsumerState<IpInsightCard> createState() => _IpInsightCardState();
-}
-
-class _IpInsightCardState extends ConsumerState<IpInsightCard> {
-  late final OutboundIpProbe _outboundProbe;
-  late final ServiceStatus _serviceStatus;
-
-  @override
-  void initState() {
-    super.initState();
-    _outboundProbe = ref.read(outboundIpProbeProvider.notifier)
-      ..watch(routedOutbound);
-    _serviceStatus = ref.read(serviceStatusProvider.notifier);
-    for (final target in ToolCategory.ai.targets) {
-      _serviceStatus.watch(target);
-    }
-  }
-
-  @override
-  void dispose() {
-    _outboundProbe.unwatch(routedOutbound);
-    for (final target in ToolCategory.ai.targets) {
-      _serviceStatus.unwatch(target);
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final density = DashboardDensityScope.of(context);
     final mobile = !density.isDesktop;
     final compact = density.isCompact;
@@ -58,6 +29,12 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
     final colors = DashboardColors.of(context);
     final scheme = context.colorScheme;
     final insight = ref.watch(ipInsightProvider);
+    final enabled = ref.watch(
+      ipInsightSettingsProvider.select(
+        (settings) => settings.diagnosticsEnabled,
+      ),
+    );
+    final routeReady = ref.watch(ipInsightRouteReadyProvider);
     final serviceState = ref.watch(serviceStatusProvider);
     final hideIp = ref.watch(
       appSettingProvider.select((state) => state.hideIp),
@@ -71,7 +48,7 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
         insight.isCheckingLink ||
         anyAiLoading;
 
-    final chip = report != null
+    final chip = report != null && report.hasScore
         ? DashboardChip(
             label: strings.gradeLabel(report.grade),
             tone: purityChipToneOf(report.grade),
@@ -84,7 +61,7 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
     Future<void> openSheet({int initialTab = 0}) =>
         showIpInsightSheet(context, initialTab: initialTab);
 
-    final accentColor = report != null
+    final accentColor = report != null && report.hasScore
         ? purityColorOf(context, report.grade)
         : scheme.primary;
     final decoTint = Color.alphaBlend(
@@ -135,9 +112,13 @@ class _IpInsightCardState extends ConsumerState<IpInsightCard> {
                         DashboardIconButton(
                           glyph: AppGlyphs.bolt,
                           tooltip: strings.runCheckup,
-                          onPressed: () => ref
-                              .read(ipInsightProvider.notifier)
-                              .runFullCheckup(),
+                          onPressed: !enabled
+                              ? () => openSheet(initialTab: 4)
+                              : !routeReady
+                              ? () => openSheet(initialTab: 0)
+                              : () => ref
+                                    .read(ipInsightProvider.notifier)
+                                    .runFullCheckup(),
                         ),
                       DashboardIconButton(
                         glyph: AppGlyphs.chevronForward,
@@ -226,8 +207,8 @@ class _IpInsightSummary extends StatelessWidget {
       spacing: compact ? 10 : 12,
       children: [
         PurityScoreGauge(
-          score: report?.score,
-          grade: report?.grade,
+          score: report?.estimatedScore,
+          grade: report?.estimatedGrade,
           size: gaugeSize,
           strokeWidth: compact ? 5 : 6,
           loading: insight.isEvaluating,
@@ -263,14 +244,7 @@ class _IpInsightSummary extends StatelessWidget {
                     ),
                   ],
                 )
-              else if (insight.pausedForCellular)
-                Text(
-                  strings.cellularPaused,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: DashboardText.label(context),
-                )
-              else
+              else if (insight.isEvaluating)
                 SkeletonText(
                   width: 118,
                   style: AppTextStyle.subheadline.of(context),
@@ -297,15 +271,27 @@ class _IpInsightSummary extends StatelessWidget {
                               ? colors.onWarnContainer
                               : scheme.onSurfaceVariant,
                         ),
-                        if (report.broadcastKind != IpBroadcastKind.unknown)
+                        if (report.googleRedirectedToCn)
+                          _MiniAttributePill(
+                            label: strings.googleCnBadge,
+                            bg: scheme.errorContainer,
+                            fg: scheme.onErrorContainer,
+                          )
+                        else if (insight.aiRisk?.chatGpt.isDegraded == true)
+                          _MiniAttributePill(
+                            label:
+                                'PoW ${insight.aiRisk!.chatGpt.powDifficulty ?? '降智'}',
+                            bg: colors.warnContainer,
+                            fg: colors.onWarnContainer,
+                          )
+                        else if (report.broadcastKind !=
+                            IpBroadcastKind.unknown)
                           _MiniAttributePill(
                             label: strings.broadcastLabel(report.broadcastKind),
-                            bg:
-                                report.broadcastKind == IpBroadcastKind.nativeIp
+                            bg: report.broadcastKind == IpBroadcastKind.nativeIp
                                 ? colors.okContainer
                                 : colors.warnContainer,
-                            fg:
-                                report.broadcastKind == IpBroadcastKind.nativeIp
+                            fg: report.broadcastKind == IpBroadcastKind.nativeIp
                                 ? colors.onOkContainer
                                 : colors.onWarnContainer,
                           ),
@@ -432,8 +418,7 @@ class _IpInsightSummary extends StatelessWidget {
     LinkHealthReport? link,
   ) {
     if (report == null) {
-      if (insight.pausedForCellular) return strings.cellularPaused;
-      return insight.isEvaluating ? strings.checking : strings.waitingOutbound;
+      return insight.isEvaluating ? strings.checking : strings.cardDescription;
     }
     final parts = <String>[
       if (report.asn != null) 'AS${report.asn}',
@@ -481,10 +466,7 @@ class _MiniAttributePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: bg,
-        shape: AppShape.full,
-      ),
+      decoration: ShapeDecoration(color: bg, shape: AppShape.full),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Text(
@@ -534,10 +516,7 @@ class _ToolCategoryPill extends StatelessWidget {
 
     return DashboardBlock(
       radius: DashboardCorner.tab,
-      padding: EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: compact ? 5 : 6,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 5 : 6),
       onTap: onTap,
       semanticLabel: '$label $available/$total',
       child: Column(
@@ -568,7 +547,7 @@ class _ToolCategoryPill extends StatelessWidget {
               ),
             ],
           ),
-          ClipRRect(
+          ClipRSuperellipse(
             borderRadius: BorderRadius.circular(2),
             child: SizedBox(
               height: 2.5,

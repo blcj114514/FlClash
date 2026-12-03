@@ -9,6 +9,25 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get ipInsightAllowDiagnostics => '允许手动 IP 体检';
+
+  @override
+  String get ipInsightAutomaticDashboard => '自动查询仪表盘 IP 信誉和服务状态';
+
+  @override
+  String get ipInsightDiagnosticsOff => 'IP 体检已关闭。请在设置中阅读网络请求说明，再开启手动体检。';
+
+  @override
+  String get ipInsightRouteRequired => '请先在规则或全局模式下启动本地代理，再运行 IP 体检。';
+
+  @override
+  String get ipInsightNetworkDisclosure =>
+      '体检会向公共 IP 信誉和 DNS 服务发送出口 IP 或由其生成的 DNS 查询。全检还会访问连通性、测速、STUN 和已配置的自定义端点。请求遵循内核当前规则，规则可能选择直连。单独的直连对照须另行确认，并会向 ipify 暴露网络 IP。打开此开关不会立即发起检测。';
+
+  @override
+  String get ipInsightInsufficientEvidence => '证据不足，无法评分';
+
+  @override
   String get rule => '规则';
 
   @override

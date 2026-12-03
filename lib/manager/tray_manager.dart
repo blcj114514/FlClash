@@ -43,6 +43,11 @@ class _TrayManagerState extends ConsumerState<TrayManager> {
     });
     if (system.isWindows) {
       ref.listenManual(
+        ipInsightSettingsProvider.select((s) => s.diagnosticsEnabled),
+        (_, _) => _requestUpdate(),
+      );
+      ref.listenManual(ipInsightRouteReadyProvider, (_, _) => _requestUpdate());
+      ref.listenManual(
         ipInsightProvider.select(
           (s) => (
             s.report?.score,

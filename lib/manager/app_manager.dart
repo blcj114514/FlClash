@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/system_dns.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/ip_insight/provider.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -33,6 +35,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
     scheduleMicrotask(() {
       if (mounted) {
         _updateVisible(WidgetsBinding.instance.lifecycleState);
+        unawaited(_refreshWidgetOnRequest());
       }
     });
     ref.listenManual(configProvider, (prev, next) {
@@ -40,6 +43,12 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         ref.read(storeActionProvider.notifier).savePreferencesDebounce();
       }
     });
+    if (app case final androidApp?) {
+      unawaited(androidApp.refreshIpInsightWidget());
+      ref.listenManual(appSettingProvider.select((s) => s.hideIp), (_, hideIp) {
+        if (hideIp) unawaited(androidApp.redactIpInsightWidget());
+      }, fireImmediately: true);
+    }
     ref.listenManual(groupsProvider, (prev, next) {
       if (prev != next) {
         unawaited(precacheTargetIcons(next.map((group) => group.icon)));
@@ -86,6 +95,7 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
     _updateVisible(state);
     if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshWidgetOnRequest());
       unawaited(ref.read(locationPermissionsProvider.notifier).refresh());
       // A certificate removed meanwhile stops decryption before the next start.
       if (rsFeature && ref.read(patchClashConfigProvider).mitm.enable) {
@@ -97,6 +107,17 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         }
         ref.read(routeTrackerProvider.notifier).markResumed();
       });
+    }
+  }
+
+  Future<void> _refreshWidgetOnRequest() async {
+    if (!system.isAndroid || app == null) return;
+    try {
+      if (await app!.consumeIpInsightWidgetRefresh() && mounted) {
+        await ref.read(ipInsightProvider.notifier).runFullCheckup();
+      }
+    } catch (error) {
+      commonPrint.log('IP Insight widget refresh failed: ${error.runtimeType}');
     }
   }
 

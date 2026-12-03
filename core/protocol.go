@@ -71,6 +71,8 @@ const (
 
 	probeOutboundIPMethod CoreMethod = "probe.outboundIp"
 	probeServicesMethod   CoreMethod = "probe.services"
+	probeUdpNatMethod     CoreMethod = "probe.udpNat"
+	probeAiRiskMethod     CoreMethod = "probe.aiRisk"
 
 	mitmCertificateMethod         CoreMethod = "mitm.certificate"
 	mitmGenerateCertificateMethod CoreMethod = "mitm.generateCertificate"

@@ -9,6 +9,27 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
+  String get ipInsightAllowDiagnostics => '手動 IP 診断を許可';
+
+  @override
+  String get ipInsightAutomaticDashboard => 'ダッシュボードの IP 評価とサービスを自動確認';
+
+  @override
+  String get ipInsightDiagnosticsOff =>
+      'IP 診断は無効です。設定で通信の説明を確認してから、手動診断を有効にしてください。';
+
+  @override
+  String get ipInsightRouteRequired =>
+      'IP 診断を行うには、ルールまたはグローバルモードでローカルプロキシを起動してください。';
+
+  @override
+  String get ipInsightNetworkDisclosure =>
+      '診断は出口 IP またはそこから生成した DNS クエリを公開の IP 評価・DNS サービスに送信します。完全診断は接続性、速度、STUN、設定済みのカスタム接続先にもアクセスします。コアのルールによっては直接接続します。直接接続との比較は別途確認が必要で、ipify にネットワークの IP が公開されます。有効化するだけでは診断は始まりません。';
+
+  @override
+  String get ipInsightInsufficientEvidence => 'スコア算出に必要なデータが不足しています';
+
+  @override
   String get rule => 'ルール';
 
   @override

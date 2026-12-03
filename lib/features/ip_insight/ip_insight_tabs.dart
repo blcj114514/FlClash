@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/service_probe.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
+import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
@@ -19,6 +20,7 @@ import 'history_store.dart';
 import 'l10n.dart';
 import 'models.dart';
 import 'provider.dart';
+import 'report_exporter.dart';
 import 'score_gauge.dart';
 import 'settings.dart';
 
@@ -37,6 +39,9 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
   _BatchSortMode _sortMode = _BatchSortMode.composite;
   final _searchCtrl = TextEditingController();
   String _query = '';
+  bool _onlyFullAi = false;
+  bool _excludeCnRedir = false;
+  bool _excludeHosting = false;
 
   @override
   void dispose() {
@@ -54,6 +59,19 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
           r.status != NodeScanStatus.scanning &&
           r.status != NodeScanStatus.pending &&
           !(r.status == NodeScanStatus.done && (r.score ?? 0) >= 50)) {
+        return false;
+      }
+      if (_onlyFullAi && r.status == NodeScanStatus.done && !r.isFullTrustAi) {
+        return false;
+      }
+      if (_excludeCnRedir &&
+          r.status == NodeScanStatus.done &&
+          r.googleRedirectedToCn) {
+        return false;
+      }
+      if (_excludeHosting &&
+          r.status == NodeScanStatus.done &&
+          r.networkKind == IpNetworkKind.hosting) {
         return false;
       }
       if (q.isEmpty) return true;
@@ -224,6 +242,7 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
                       icon: GlyphIcon(
                         scan.scanning ? AppGlyphs.close : AppGlyphs.radar,
                         size: 16,
+                        fill: 1,
                       ),
                       label: Text(
                         scan.scanning
@@ -235,7 +254,7 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
                 ],
               ),
               if (scan.total > 0) ...[
-                ClipRRect(
+                ClipRSuperellipse(
                   borderRadius: BorderRadius.circular(4),
                   child: SizedBox(
                     height: 6,
@@ -399,7 +418,7 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
             onChanged: (mode) => setState(() => _sortMode = mode),
           ),
           const SizedBox(height: 8),
-          // Search box + Hide low score row
+          // Search box + Quick Filter Chips + Clean Export Actions
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: ShapeDecoration(
@@ -440,6 +459,82 @@ class _BatchScannerTabState extends ConsumerState<BatchScannerTab> {
               ],
             ),
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _BatchFilterPill(
+                label: strings.batchFilterFullAi,
+                selected: _onlyFullAi,
+                onTap: () => setState(() => _onlyFullAi = !_onlyFullAi),
+              ),
+              _BatchFilterPill(
+                label: strings.batchFilterNoCn,
+                selected: _excludeCnRedir,
+                onTap: () => setState(() => _excludeCnRedir = !_excludeCnRedir),
+              ),
+              _BatchFilterPill(
+                label: strings.batchFilterNoIdc,
+                selected: _excludeHosting,
+                onTap: () => setState(() => _excludeHosting = !_excludeHosting),
+              ),
+            ],
+          ),
+          if (visibleResults.any((r) => r.status == NodeScanStatus.done)) ...[
+            const SizedBox(height: 8),
+            Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: TonalButton(
+                    glyph: AppGlyphs.copy,
+                    label: strings.batchExportCleanYaml,
+                    onPressed: () async {
+                      final doneNodes = visibleResults
+                          .where((r) => r.status == NodeScanStatus.done)
+                          .toList();
+                      final yaml = generateCleanGroupYaml(doneNodes);
+                      await Clipboard.setData(ClipboardData(text: yaml));
+                      dialogs.showBanner(
+                        strings.batchExportCopied,
+                        level: BannerLevel.success,
+                      );
+                    },
+                  ),
+                ),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      final cleanNames = visibleResults
+                          .where((r) => r.status == NodeScanStatus.done)
+                          .take(8)
+                          .map((r) => r.nodeName)
+                          .toList();
+                      if (cleanNames.isEmpty) return;
+                      await _deployAiGuardWithConflictCheck(
+                        context: context,
+                        ref: ref,
+                        nodes: cleanNames,
+                        includeLeakHardening:
+                            settings.guardIncludeLeakHardening,
+                      );
+                    },
+                    icon: const GlyphIcon(
+                      AppGlyphs.verified,
+                      size: 15,
+                      fill: 1,
+                    ),
+                    label: Text(
+                      strings.batchApplyCleanGuard,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
         generateSection(
           items: [
@@ -505,6 +600,9 @@ class _BatchNodeRow extends ConsumerWidget {
         strings.networkKindShort(item.networkKind),
       if (item.status == NodeScanStatus.done)
         'AI ${item.aiAvailable}/${item.aiTotal}',
+      if (item.chatGptRiskStatus == ChatGptRiskStatus.degraded)
+        'PoW ${item.powDifficulty ?? '降智'}',
+      if (item.googleRedirectedToCn) strings.googleCnBadge,
       if (item.netflixStatus == ServiceProbeStatus.available) 'NF Full',
       if (item.delayMs != null) '${item.delayMs}ms',
       if (item.status == NodeScanStatus.failed) item.error ?? 'Failed',
@@ -638,11 +736,22 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
     final groups = ref.watch(groupsProvider);
     final activeNode =
         groups
-            .where((g) => g.type == GroupType.Selector && (g.now ?? '').isNotEmpty)
+            .where(
+              (g) => g.type == GroupType.Selector && (g.now ?? '').isNotEmpty,
+            )
             .firstOrNull
             ?.now ??
         'Clean-Static-Node';
-    final yamlSnippet = generateAiStaticOverrideYaml(activeNode);
+    final yamlSnippet = generateAiStaticOverrideYaml(
+      activeNode,
+      includeLeakHardening: settings.guardIncludeLeakHardening,
+    );
+    final currentProfile = ref.watch(currentProfileProvider);
+    final currentScript = (ref.watch(scriptsProvider).value ?? const <Script>[])
+        .get(currentProfile?.scriptId);
+    final hasDeployedGuard =
+        currentScript != null &&
+        currentScript.id == settings.deployedGuardScriptId;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, 28 + context.bottomInset),
@@ -710,9 +819,12 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 8,
                 children: [
-                  Text('${strings.guardThreshold}: ${settings.guardMinScore} 分'),
+                  Text(
+                    '${strings.guardThreshold}: ${settings.guardMinScore} 分',
+                  ),
                   SegmentedControl<int>(
-                    value: const [40, 60, 75, 85].contains(settings.guardMinScore)
+                    value:
+                        const [40, 60, 75, 85].contains(settings.guardMinScore)
                         ? settings.guardMinScore
                         : 60,
                     segments: const [
@@ -728,16 +840,44 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                 ],
               ),
             ),
+            DecorationListItem(
+              title: Text(strings.guardLeakHardeningToggle),
+              onPressed: () => ref
+                  .read(ipInsightSettingsProvider.notifier)
+                  .update(
+                    (s) => s.copyWith(
+                      guardIncludeLeakHardening: !s.guardIncludeLeakHardening,
+                    ),
+                  ),
+              trailing: Switch(
+                value: settings.guardIncludeLeakHardening,
+                onChanged: (v) => ref
+                    .read(ipInsightSettingsProvider.notifier)
+                    .update((s) => s.copyWith(guardIncludeLeakHardening: v)),
+              ),
+            ),
             ListItem(
               title: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 10,
                 children: [
+                  FilledButton.icon(
+                    onPressed: () => _deployAiGuardWithConflictCheck(
+                      context: context,
+                      ref: ref,
+                      nodes: [activeNode],
+                      includeLeakHardening: settings.guardIncludeLeakHardening,
+                    ),
+                    icon: const GlyphIcon(AppGlyphs.bolt, size: 15, fill: 1),
+                    label: Text(strings.guardDeployScript),
+                  ),
                   Row(
                     spacing: 8,
                     children: [
                       Expanded(
-                        child: FilledButton.icon(
+                        child: TonalButton(
+                          glyph: AppGlyphs.copy,
+                          label: strings.guardCopyYaml,
                           onPressed: () async {
                             await Clipboard.setData(
                               ClipboardData(text: yamlSnippet),
@@ -747,8 +887,6 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                               level: BannerLevel.success,
                             );
                           },
-                          icon: const GlyphIcon(AppGlyphs.copy, size: 15),
-                          label: Text(strings.guardCopyYaml),
                         ),
                       ),
                       TonalButton(
@@ -758,13 +896,31 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                         label: _showYamlPreview
                             ? strings.guardHideYaml
                             : strings.guardPreviewYaml,
-                        onPressed: () =>
-                            setState(() => _showYamlPreview = !_showYamlPreview),
+                        onPressed: () => setState(
+                          () => _showYamlPreview = !_showYamlPreview,
+                        ),
                       ),
+                      if (hasDeployedGuard || currentScript != null)
+                        TonalButton(
+                          glyph: AppGlyphs.delete,
+                          label: strings.guardRevertScript,
+                          onPressed: () async {
+                            final ok = await ref
+                                .read(ipInsightProvider.notifier)
+                                .revertAiGuardScript();
+                            if (ok) {
+                              dialogs.showBanner(
+                                strings.guardScriptReverted,
+                                level: BannerLevel.success,
+                              );
+                            }
+                          },
+                        ),
                     ],
                   ),
                   Text(
-                    'Target Node: $activeNode',
+                    'Target Node: $activeNode'
+                    '${currentScript != null ? ' · Script: ${currentScript.label}' : ''}',
                     style: DashboardText.label(context),
                   ),
                   if (_showYamlPreview)
@@ -779,10 +935,7 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                         style: AppTextStyle.caption1
                             .of(context)
                             .toJetBrainsMono
-                            .copyWith(
-                              color: scheme.onSurface,
-                              height: 1.4,
-                            ),
+                            .copyWith(color: scheme.onSurface, height: 1.4),
                       ),
                     ),
                 ],
@@ -822,7 +975,14 @@ class _GuardAndHistoryTabState extends ConsumerState<GuardAndHistoryTab> {
                           : scheme.warning,
                     ),
                   ),
-                  subtitle: Text(event.detail),
+                  subtitle: Text(
+                    ref.watch(appSettingProvider.select((s) => s.hideIp))
+                        ? event.detail.replaceAll(
+                            event.ip,
+                            maskIpAddress(event.ip),
+                          )
+                        : event.detail,
+                  ),
                 ),
           ],
         ),
@@ -945,7 +1105,11 @@ class _SparklinePainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1.0;
-    canvas.drawLine(Offset(padX, y70), Offset(size.width - padX, y70), gridPaint);
+    canvas.drawLine(
+      Offset(padX, y70),
+      Offset(size.width - padX, y70),
+      gridPaint,
+    );
 
     final pts = <Offset>[];
     for (var i = 0; i < entries.length; i++) {
@@ -1084,7 +1248,7 @@ class _RankingNodeRow extends StatelessWidget {
               ),
             ],
           ),
-          ClipRRect(
+          ClipRSuperellipse(
             borderRadius: BorderRadius.circular(3),
             child: SizedBox(
               height: 4,
@@ -1108,6 +1272,157 @@ class _RankingNodeRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _BatchFilterPill extends StatelessWidget {
+  const _BatchFilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = context.colorScheme;
+    final colors = DashboardColors.of(context);
+    return PressRegion(
+      onTap: onTap,
+      shape: AppShape.full,
+      overlay: PressRegion.hoverOverlay,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: ShapeDecoration(
+          color: selected ? scheme.primaryContainer : colors.card,
+          shape: AppShape.full,
+        ),
+        child: Text(
+          selected ? '✓ $label' : label,
+          style: AppTextStyle.caption1
+              .of(context, emphasized: selected)
+              .copyWith(
+                color: selected
+                    ? scheme.onPrimaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _ScriptConflictAction { append, copyOnly, cancel }
+
+/// Inspects whether the active profile already binds a custom user JS script.
+/// If so, prompts with the 3-choice confirmation dialog:
+///   1. Safe Non-Destructive Append (one-click reversible)
+///   2. Copy JS Only
+///   3. Cancel
+Future<void> _deployAiGuardWithConflictCheck({
+  required BuildContext context,
+  required WidgetRef ref,
+  required List<String> nodes,
+  required bool includeLeakHardening,
+}) async {
+  final strings = IpInsightStrings.of(context);
+  final ctrl = ref.read(ipInsightProvider.notifier);
+  final info = await ctrl.inspectAiGuardScriptConflict();
+  if (!context.mounted) return;
+
+  if (info.conflict == AiGuardScriptConflict.noActiveProfile) {
+    dialogs.showBanner(
+      strings.zh ? '请先选择并启用一个订阅配置' : 'Select an active profile first',
+      level: BannerLevel.warning,
+    );
+    return;
+  }
+
+  if (info.conflict == AiGuardScriptConflict.hasOtherUserScript) {
+    if (!context.mounted) return;
+    final choice = await dialogs.showCommonDialog<_ScriptConflictAction>(
+      context: context,
+      child: AlertDialog(
+        title: strings.guardConflictTitle,
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(_ScriptConflictAction.cancel),
+            child: Text(strings.guardConflictCancel),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(_ScriptConflictAction.copyOnly),
+            child: Text(strings.guardConflictCopyOnly),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(context).pop(_ScriptConflictAction.append),
+            child: Text(strings.guardConflictAppend),
+          ),
+        ],
+        child: Text(
+          strings.zh
+              ? '当前订阅已绑定自定义脚本「${info.existingLabel ?? 'Custom'}」。\n\n选择「非破坏式安全追加」将完整保留原脚本内容并在末尾挂载托管块，随时可点击「一键撤销覆写」无损还原。'
+              : 'Your active profile already uses custom script "${info.existingLabel ?? 'Custom'}".\n\nSafe Append preserves your existing code untouched and wraps it with a reversible managed block.',
+        ),
+      ),
+    );
+    if (choice == _ScriptConflictAction.copyOnly) {
+      final js = generateAiStaticOverrideJs(
+        nodes: nodes,
+        includeLeakHardening: includeLeakHardening,
+      );
+      await Clipboard.setData(ClipboardData(text: js));
+      dialogs.showBanner(strings.guardJsCopied, level: BannerLevel.success);
+      return;
+    }
+    if (choice != _ScriptConflictAction.append) return;
+
+    final ok = await ctrl.applyAiGuardScript(
+      nodes: nodes,
+      includeLeakHardening: includeLeakHardening,
+      appendToExisting: true,
+    );
+    if (ok) {
+      dialogs.showBanner(
+        strings.guardScriptAppended,
+        level: BannerLevel.success,
+      );
+    } else {
+      dialogs.showBanner(
+        strings.zh
+            ? '覆写校验失败或配置已变更，未更改脚本。'
+            : 'Override validation failed or the profile changed. No script was changed.',
+        level: BannerLevel.warning,
+      );
+    }
+    return;
+  }
+
+  final ok = await ctrl.applyAiGuardScript(
+    nodes: nodes,
+    includeLeakHardening: includeLeakHardening,
+    appendToExisting: false,
+  );
+  if (ok) {
+    dialogs.showBanner(
+      info.conflict == AiGuardScriptConflict.alreadyAppended
+          ? strings.guardScriptAppended
+          : strings.guardScriptDeployed,
+      level: BannerLevel.success,
+    );
+  } else {
+    dialogs.showBanner(
+      strings.zh
+          ? '覆写校验失败或配置已变更，未更改脚本。'
+          : 'Override validation failed or the profile changed. No script was changed.',
+      level: BannerLevel.warning,
     );
   }
 }
@@ -1145,19 +1460,15 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
   }
 
   Future<void> _saveKeys() async {
-    await ref.read(ipInsightSettingsProvider.notifier).update(
+    await ref
+        .read(ipInsightSettingsProvider.notifier)
+        .update(
           (s) => s.copyWith(
             abuseIpDbKey: _abuseCtrl.text.trim(),
             ipqsKey: _ipqsCtrl.text.trim(),
           ),
         );
     dialogs.showBanner('BYOK API Keys saved', level: BannerLevel.success);
-    final ip = ref.read(ipInsightProvider).ip;
-    if (ip != null && ip.isNotEmpty) {
-      await ref
-          .read(ipInsightProvider.notifier)
-          .evaluate(ip, forceRefresh: true);
-    }
   }
 
   Future<void> _addCustomRule() async {
@@ -1176,12 +1487,11 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
       name: name,
       url: url,
     );
-    await ref.read(ipInsightSettingsProvider.notifier).update(
-          (s) => s.copyWith(customProbes: [...s.customProbes, rule]),
-        );
+    await ref
+        .read(ipInsightSettingsProvider.notifier)
+        .update((s) => s.copyWith(customProbes: [...s.customProbes, rule]));
     _nameCtrl.clear();
     _urlCtrl.clear();
-    await ref.read(ipInsightProvider.notifier).runCustomProbesNow();
   }
 
   @override
@@ -1191,9 +1501,7 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
     final colors = DashboardColors.of(context);
     final settings = ref.watch(ipInsightSettingsProvider);
     final insight = ref.watch(ipInsightProvider);
-    final resultMap = {
-      for (final r in insight.customResults) r.rule.id: r,
-    };
+    final resultMap = {for (final r in insight.customResults) r.rule.id: r};
     final remainingPresets = [
       for (final preset in builtInCustomProbePresets)
         if (!settings.customProbes.any((r) => r.id == preset.id)) preset,
@@ -1202,6 +1510,44 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 8, 16, 28 + context.bottomInset),
       children: [
+        generateSection(
+          items: [
+            DecorationListItem(
+              title: Text(context.appLocalizations.ipInsightNetworkDisclosure),
+            ),
+            DecorationListItem(
+              title: Text(context.appLocalizations.ipInsightAllowDiagnostics),
+              trailing: Switch(
+                value: settings.diagnosticsEnabled,
+                onChanged: (enabled) => ref
+                    .read(ipInsightSettingsProvider.notifier)
+                    .update(
+                      (s) => s.copyWith(
+                        diagnosticsEnabled: enabled,
+                        automaticDashboardChecks:
+                            enabled && s.automaticDashboardChecks,
+                      ),
+                    ),
+              ),
+            ),
+            DecorationListItem(
+              title: Text(context.appLocalizations.ipInsightAutomaticDashboard),
+              trailing: Switch(
+                value:
+                    settings.diagnosticsEnabled &&
+                    settings.automaticDashboardChecks,
+                onChanged: !settings.diagnosticsEnabled
+                    ? null
+                    : (enabled) => ref
+                          .read(ipInsightSettingsProvider.notifier)
+                          .update(
+                            (s) =>
+                                s.copyWith(automaticDashboardChecks: enabled),
+                          ),
+              ),
+            ),
+          ],
+        ),
         if (system.isWindows)
           Container(
             padding: const EdgeInsets.all(14),
@@ -1309,7 +1655,7 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
             ListItem(
               title: FilledButton.icon(
                 onPressed: _saveKeys,
-                icon: const GlyphIcon(AppGlyphs.key, size: 15),
+                icon: const GlyphIcon(AppGlyphs.key, size: 15, fill: 1),
                 label: Text(
                   strings.zh ? '保存 API Key 并重新评分' : 'Save API Keys & Recheck',
                 ),
@@ -1344,9 +1690,6 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
                               customProbes: [...s.customProbes, preset],
                             ),
                           );
-                      await ref
-                          .read(ipInsightProvider.notifier)
-                          .runCustomProbesNow();
                     },
                     shape: AppShape.full,
                     overlay: PressRegion.hoverOverlay,
@@ -1450,7 +1793,10 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
                 title: TonalButton(
                   glyph: AppGlyphs.bolt,
                   label: strings.customRunAll,
-                  onPressed: insight.isCheckingCustom
+                  onPressed:
+                      insight.isCheckingCustom ||
+                          !settings.diagnosticsEnabled ||
+                          !ref.watch(ipInsightRouteReadyProvider)
                       ? null
                       : () => ref
                             .read(ipInsightProvider.notifier)
@@ -1480,10 +1826,8 @@ class _SettingsAndCustomTabState extends ConsumerState<SettingsAndCustomTab> {
             ListItem(
               title: FilledButton.icon(
                 onPressed: _addCustomRule,
-                icon: const GlyphIcon(AppGlyphs.add, size: 15),
-                label: Text(
-                  strings.zh ? '添加并立即测试' : 'Add & Test Now',
-                ),
+                icon: const GlyphIcon(AppGlyphs.add, size: 15, fill: 1),
+                label: Text(strings.zh ? '添加并立即测试' : 'Add & Test Now'),
               ),
             ),
           ],

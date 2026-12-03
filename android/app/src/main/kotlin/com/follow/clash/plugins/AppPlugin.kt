@@ -338,6 +338,14 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                 }
             }
 
+            "consumeIpInsightWidgetRefresh" -> {
+                val intent = activity?.intent
+                val requested = intent?.action ==
+                    com.follow.clash.widget.IpInsightWidgetProvider.ACTION_REFRESH_WIDGET
+                if (requested) intent?.action = null
+                result.success(requested)
+            }
+
             "updateIpInsightWidget" -> {
                 val score = call.argument<Int>("score") ?: -1
                 val grade = call.argument<String>("grade") ?: ""
@@ -352,6 +360,16 @@ class AppPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware 
                     meta = meta,
                     aiSummary = aiSummary,
                 )
+                result.success(true)
+            }
+
+            "redactIpInsightWidget" -> {
+                com.follow.clash.widget.IpInsightWidgetProvider.redactCachedIp(GlobalState.application)
+                result.success(true)
+            }
+
+            "refreshIpInsightWidget" -> {
+                com.follow.clash.widget.IpInsightWidgetProvider.refresh(GlobalState.application)
                 result.success(true)
             }
 

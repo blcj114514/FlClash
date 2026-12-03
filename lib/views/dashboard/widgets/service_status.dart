@@ -12,7 +12,7 @@ import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/dashboard/layout.dart';
 import 'package:fl_clash/views/dashboard/style.dart';
 import 'package:fl_clash/widgets/widgets.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -177,7 +177,8 @@ class _ServiceStatusCardState extends ConsumerState<ServiceStatusCard> {
         .watch(enabledServiceTargetsProvider)
         .take(shownCount)
         .toList();
-    _syncShown(shown.toSet(), shownCount);
+    final automatic = ref.watch(automaticDashboardChecksProvider);
+    _syncShown(automatic ? shown.toSet() : const {}, shownCount);
     final state = ref.watch(serviceStatusProvider);
     final services = [
       for (final target in shown) _ServiceView(target, state.entryOf(target)),

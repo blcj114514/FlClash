@@ -1,4 +1,10 @@
 {
+  "ipInsightAllowDiagnostics": "Permitir comprobaciones manuales de IP",
+  "ipInsightAutomaticDashboard": "Comprobar automáticamente la reputación IP y los servicios del panel",
+  "ipInsightDiagnosticsOff": "La comprobación de IP está desactivada. Revisa el aviso de red en Ajustes para permitir comprobaciones manuales.",
+  "ipInsightRouteRequired": "Inicia el proxy local en modo Reglas o Global antes de comprobar la IP.",
+  "ipInsightNetworkDisclosure": "Las comprobaciones envían tu IP de salida o consultas DNS derivadas a servicios públicos de reputación de IP y DNS. La comprobación completa también contacta con servicios de conectividad, velocidad, STUN y destinos personalizados. Las reglas del núcleo pueden elegir una ruta directa. La comparación directa exige confirmación por separado y revela tu IP de red a ipify. Activar esta opción no inicia una comprobación.",
+  "ipInsightInsufficientEvidence": "Datos insuficientes para calcular una puntuación",
   "rule": "Regla",
   "rules": "Reglas",
   "global": "Global",

@@ -9,6 +9,29 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get ipInsightAllowDiagnostics => 'Allow manual IP Insight checks';
+
+  @override
+  String get ipInsightAutomaticDashboard =>
+      'Automatically check dashboard IP reputation and services';
+
+  @override
+  String get ipInsightDiagnosticsOff =>
+      'IP Insight is off. Review the network disclosure in Settings to enable manual checks.';
+
+  @override
+  String get ipInsightRouteRequired =>
+      'Start the local proxy in Rule or Global mode before running IP Insight.';
+
+  @override
+  String get ipInsightNetworkDisclosure =>
+      'Checks send your egress IP or IP-derived DNS queries to public IP reputation and DNS providers. Full checks also contact service, latency, STUN and configured custom endpoints. They follow the active Core rules, which may select DIRECT. A separate direct comparison requires confirmation and exposes the network IP to ipify. Enabling this switch does not start a check.';
+
+  @override
+  String get ipInsightInsufficientEvidence =>
+      'Insufficient evidence for a score';
+
+  @override
   String get rule => 'Rule';
 
   @override

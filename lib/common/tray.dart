@@ -222,7 +222,7 @@ class AppTray implements TrayPort {
     if (!isWindows) return appName;
     try {
       final report = read(ipInsightProvider).report;
-      if (report == null) return appName;
+      if (report == null || !report.hasScore) return appName;
       final cc = report.countryCode != null ? ' · ${report.countryCode}' : '';
       final kind = switch (report.networkKind) {
         IpNetworkKind.residential => ' 住宅',
@@ -233,8 +233,8 @@ class AppTray implements TrayPort {
         IpNetworkKind.unknown => '',
       };
       final grade = switch (report.grade) {
-        IpPurityGrade.pristine => '极佳纯净',
-        IpPurityGrade.clean => '优质低险',
+        IpPurityGrade.pristine => '观测风险很低',
+        IpPurityGrade.clean => '观测风险较低',
         IpPurityGrade.moderate => '常规可用',
         IpPurityGrade.polluted => '存在污染',
         IpPurityGrade.severe => '高危污染',
@@ -247,9 +247,13 @@ class AppTray implements TrayPort {
 
   List<TrayMenuItem> _buildIpInsightMenu(ProviderReader read) {
     try {
+      if (!read(ipInsightSettingsProvider).diagnosticsEnabled ||
+          !read(ipInsightRouteReadyProvider)) {
+        return const [];
+      }
       final insight = read(ipInsightProvider);
       final report = insight.report;
-      final detail = report != null
+      final detail = report != null && report.hasScore
           ? '${report.score}/100${report.countryCode != null ? ' · ${report.countryCode}' : ''}'
           : insight.isEvaluating
           ? '...'

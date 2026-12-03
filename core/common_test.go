@@ -2,18 +2,50 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"strconv"
 	"testing"
 
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/component/profile/cachefile"
 	"github.com/metacubex/mihomo/constant"
 	cp "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/listener/inner"
 	"github.com/metacubex/mihomo/tunnel"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(runTestsWithIsolatedCache(m))
+}
+
+func runTestsWithIsolatedCache(m *testing.M) (code int) {
+	home, err := os.MkdirTemp("", "flclash-core-test-cache-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() {
+		if err := os.RemoveAll(home); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	}()
+	// Initialize mihomo's process-wide database before any test changes HomeDir.
+	previous := constant.Path.HomeDir()
+	constant.SetHomeDir(home)
+	cache := cachefile.Cache()
+	constant.SetHomeDir(previous)
+	if cache.DB == nil {
+		fmt.Fprintln(os.Stderr, "failed to open isolated mihomo test cache")
+		return 1
+	}
+	defer cache.Close()
+	return m.Run()
+}
 
 // keepTunnel restores the tunnel, the inner one later rule set downloads dial through included.
 func keepTunnel(t *testing.T) {

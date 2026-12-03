@@ -57,10 +57,33 @@ func checkClaude(env serviceEnv) ServiceCheckItem {
 		return item
 	}
 	item.Region = region
-	item.Status = serviceAvailable
 	if slices.Contains(claudeBlockedRegions, region) {
 		item.Status = serviceUnsupportedRegion
+		return item
 	}
+
+	// Verify real Anthropic API gate (zero Cloudflare JS challenge on clean IPs).
+	api := env.send(probeRequest{
+		method: http.MethodPost,
+		url:    "https://api.anthropic.com/v1/messages",
+		headers: map[string]string{
+			"anthropic-version": "2023-06-01",
+			"content-type":      "application/json",
+		},
+		body:    []byte("{}"),
+		maxBody: serviceSmallMaxBody,
+	})
+	apiItem := itemFrom(api)
+	if !answered(apiItem, api) {
+		return apiItem
+	}
+	if item.Delay == 0 {
+		item.Delay = apiItem.Delay
+	}
+	if len(item.Chains) == 0 {
+		item.Chains = apiItem.Chains
+	}
+	item.Status = classifyAnthropicApiStatus(api, region)
 	return item
 }
 

@@ -141,14 +141,13 @@ void main() {
     },
   );
 
-  test('checks through the direct outbound while the proxy is off', () async {
+  test('does not fall back to DIRECT while the proxy is off', () async {
     final scope = container(proxied: false);
 
-    notifierOf(scope).watch(ServiceTarget.bilibili);
+    notifierOf(scope).refresh([ServiceTarget.bilibili]);
     await pumpEventQueue();
 
-    expect(sweeps.single.proxyName, directOutbound);
-    expect(sweeps.single.names, ['bilibili']);
+    verifyNever(() => core.serviceCheck(any()));
   });
 
   test('does not ask the Core before the route has been read', () async {

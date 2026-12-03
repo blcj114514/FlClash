@@ -20,6 +20,7 @@ import 'package:flutter/services.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class Bootstrap {
   static Bootstrap? _instance;
@@ -187,6 +188,46 @@ class Bootstrap {
     unawaited(_container.read(mitmModulesActionProvider.notifier).autoUpdate());
     await bootGuard.markRunning();
     unawaited(_container.read(locationPermissionsProvider.notifier).refresh());
+    if (!_bootDecision.isDegraded) {
+      unawaited(_seedProfiles());
+    }
+  }
+
+  static const _seedProfilesFlag = 'seedProfilesDone';
+  static const _seedProfilesEnv = 'FLCLASH_SEED_PROFILE_URLS';
+
+  /// First-run seeding for builds shipped with [String.fromEnvironment]
+  /// profile links: imports the missing ones in order, once.
+  Future<void> _seedProfiles() async {
+    const encoded = String.fromEnvironment(_seedProfilesEnv);
+    if (encoded.isEmpty) return;
+    final urls = [
+      for (final url in encoded.split('|'))
+        if (url.trim().isNotEmpty) url.trim(),
+    ];
+    if (urls.isEmpty) return;
+    try {
+      final store = await SharedPreferences.getInstance();
+      if (store.getBool(_seedProfilesFlag) ?? false) return;
+      final existing = await database.profilesDao.query().get();
+      final have = {for (final profile in existing) profile.url};
+      final missing = [for (final url in urls) if (!have.contains(url)) url];
+      if (missing.isNotEmpty) {
+        await _container
+            .read(profilesActionProvider.notifier)
+            .importProfilesInOrder(missing);
+      }
+      final current = _container.read(profilesProvider);
+      final urlsNow = {for (final profile in current) profile.url};
+      if (urls.every(urlsNow.contains)) {
+        await store.setBool(_seedProfilesFlag, true);
+      }
+    } catch (e, s) {
+      commonPrint.log(
+        'Seed profiles failed: ${compactError(e)}, $s',
+        logLevel: LogLevel.warning,
+      );
+    }
   }
 
   Future<void> _showCrashRecoveryTip() async {

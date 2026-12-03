@@ -108,6 +108,42 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
+  /// No description provided for @ipInsightAllowDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow manual IP Insight checks'**
+  String get ipInsightAllowDiagnostics;
+
+  /// No description provided for @ipInsightAutomaticDashboard.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatically check dashboard IP reputation and services'**
+  String get ipInsightAutomaticDashboard;
+
+  /// No description provided for @ipInsightDiagnosticsOff.
+  ///
+  /// In en, this message translates to:
+  /// **'IP Insight is off. Review the network disclosure in Settings to enable manual checks.'**
+  String get ipInsightDiagnosticsOff;
+
+  /// No description provided for @ipInsightRouteRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Start the local proxy in Rule or Global mode before running IP Insight.'**
+  String get ipInsightRouteRequired;
+
+  /// No description provided for @ipInsightNetworkDisclosure.
+  ///
+  /// In en, this message translates to:
+  /// **'Checks send your egress IP or IP-derived DNS queries to public IP reputation and DNS providers. Full checks also contact service, latency, STUN and configured custom endpoints. They follow the active Core rules, which may select DIRECT. A separate direct comparison requires confirmation and exposes the network IP to ipify. Enabling this switch does not start a check.'**
+  String get ipInsightNetworkDisclosure;
+
+  /// No description provided for @ipInsightInsufficientEvidence.
+  ///
+  /// In en, this message translates to:
+  /// **'Insufficient evidence for a score'**
+  String get ipInsightInsufficientEvidence;
+
   /// No description provided for @rule.
   ///
   /// In en, this message translates to:

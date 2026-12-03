@@ -11,6 +11,10 @@ on:
         description: 'Build Android APK (arm64-v8a & universal)'
         type: boolean
         default: true
+      build_other_desktops:
+        description: 'Compile Linux and macOS release builds without publishing'
+        type: boolean
+        default: false
   push:
     branches:
       - 'feat/ip-insight-plugin'
@@ -36,12 +40,12 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: core/go.sum
 
-      - name: Run Go core AI probe tests
+      - name: Run Go core tests
         working-directory: core
         env:
           CGO_ENABLED: 0
         run: |
-          go test -v -run 'Test(Perplexity|Copilot|Grok)|TestHandleServiceCheck' .
+          go test -count=1 ./...
           go vet .
 
       - name: Setup Flutter
@@ -54,17 +58,49 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev
+          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libclang-dev
 
       - name: Flutter pub get & analyze
         run: |
           flutter pub get
-          flutter analyze --no-fatal-infos lib/features/ip_insight lib/views/dashboard/widgets/ip_insight.dart
+          flutter analyze --no-fatal-infos
 
       - name: Run IP Insight Dart unit tests
         run: |
-          yq -i '.hooks.user_defines.setup.build_assets = false' pubspec.yaml
-          flutter test test/features/ip_insight/scoring_test.dart
+          flutter test test/features/ip_insight test/providers/outbound_ip_test.dart test/providers/service_status_test.dart test/views/dashboard/current_outbound_test.dart test/views/dashboard/service_status_test.dart test/l10n test/lint/dynamic_message_key_test.dart
+
+  build-other-desktops:
+    name: Compile ${{ matrix.platform }} (no distribution)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_other_desktops }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-latest
+          - platform: macos
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: core/go.sum
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libgtk-3-dev libsecret-1-dev libclang-dev
+      - run: bash tool/fetch_release_ca.sh
+      - run: flutter build ${{ matrix.platform }} --release
 
   build-windows:
     name: Build Windows x64
@@ -106,7 +142,8 @@ jobs:
         run: flutter pub get
 
       - name: Build Windows Release
-        run: flutter build windows --release
+        shell: bash
+        run: bash tool/fetch_release_ca.sh && flutter build windows --release
 
       - name: Package Windows Zip
         shell: pwsh
@@ -181,6 +218,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
+          bash tool/fetch_release_ca.sh
           flutter pub get
           flutter build apk --release --split-per-abi --target-platform android-arm64
           flutter build apk --release

@@ -1,5 +1,6 @@
 export 'ai_guard.dart';
 export 'batch_scanner.dart';
+export 'dnsbl.dart';
 export 'evaluator.dart';
 export 'history_store.dart';
 export 'ip_insight_sheet.dart';
@@ -12,3 +13,5 @@ export 'report_exporter.dart';
 export 'score_gauge.dart';
 export 'scoring.dart';
 export 'settings.dart';
+export 'source_matrix.dart';
+export 'workbench_dialog.dart';

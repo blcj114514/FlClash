@@ -5,6 +5,7 @@ import 'package:fl_clash/common/service_probe.dart'
 import 'package:fl_clash/core/controller.dart';
 import 'package:fl_clash/core/interface.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/ip_insight/provider.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/ip_quality.dart';
 import 'package:fl_clash/providers/outbound_ip.dart';
@@ -103,6 +104,7 @@ Widget _app(
     locale: const Locale('en'),
     overrides: [
       profilesProvider.overrideWithValue(const [_profile]),
+      automaticDashboardChecksProvider.overrideWithValue(true),
       suspendProvider.overrideWithValue(false),
       rootAccessProvider.overrideWith((_) async => root),
       outboundIpProbeProvider.overrideWithBuild(
@@ -122,11 +124,13 @@ Widget _app(
 Widget _probingApp(
   CoreHandlerInterface core, {
   Future<IpQuality> Function(Ref ref, String ip)? quality,
+  bool initiallyRunning = false,
 }) {
   return TestApp(
     locale: const Locale('en'),
     overrides: [
       profilesProvider.overrideWithValue(const [_profile]),
+      if (initiallyRunning) runTimeProvider.overrideWithBuild((_, _) => 1),
       routeTrackerProvider.overrideWithBuild(
         (ref, _) => RouteState(
           coreEpoch: 1,
@@ -138,6 +142,7 @@ Widget _probingApp(
         ),
       ),
       coreHandlerProvider.overrideWithValue(CoreController.scoped(core)),
+      automaticDashboardChecksProvider.overrideWithValue(true),
       ipQualityProvider.overrideWith(quality ?? (_, _) async => _residential),
     ],
     child: _card(),
@@ -264,6 +269,7 @@ void main() {
           locale: const Locale('en'),
           overrides: [
             profilesProvider.overrideWithValue(const [_profile]),
+            automaticDashboardChecksProvider.overrideWithValue(true),
             suspendProvider.overrideWithValue(false),
             outboundIpProbeProvider.overrideWith(_Ips.new),
             ipQualityProvider.overrideWith((_, _) => quality.future),
@@ -298,6 +304,7 @@ void main() {
       await tester.pumpWidget(
         _probingApp(
           core,
+          initiallyRunning: true,
           quality: (_, _) async {
             calls++;
             throw const IpQualityLookupException([]);
@@ -448,10 +455,8 @@ void main() {
     ) async {
       final core = _MockCore();
       var failing = true;
-      when(() => core.outboundIp(any())).thenAnswer((invocation) async {
-        final params =
-            invocation.positionalArguments.single as OutboundIpParams;
-        if (params.proxyName != directOutbound && failing) {
+      when(() => core.outboundIp(any())).thenAnswer((_) async {
+        if (failing) {
           throw TimeoutException('no answer');
         }
         return _address();
@@ -459,7 +464,7 @@ void main() {
       await tester.pumpWidget(_probingApp(core));
       await tester.pump();
       await tester.pump(commonDuration);
-      expect(find.text(_ip), findsOneWidget);
+      verifyNever(() => core.outboundIp(any()));
 
       await startProxy(tester);
       expect(phaseOf(tester), ProbePhase.probing);
@@ -498,16 +503,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Check failed'), findsOneWidget);
       expect(find.text('Tap the icon to retry'), findsOneWidget);
-      expect(asked, [directOutbound, routedOutbound, routedOutbound]);
+      expect(asked, [routedOutbound, routedOutbound]);
 
       await tester.tap(find.byTooltip('Retry'));
       await tester.pump();
-      expect(asked, hasLength(4));
+      expect(asked, hasLength(3));
       await tester.pumpAndSettle();
       expect(find.text('Check failed'), findsOneWidget);
 
       await tester.pump(const Duration(minutes: 1));
-      expect(asked, hasLength(4));
+      expect(asked, hasLength(3));
     });
 
     testWidgets('that timed out is shown without a second attempt', (
@@ -545,6 +550,7 @@ void main() {
       overrides: [
         initProvider.overrideWithBuild((_, _) => true),
         profilesProvider.overrideWithValue(profiles),
+        automaticDashboardChecksProvider.overrideWithValue(true),
         outboundIpProbeProvider.overrideWith(_Ips.new),
         ipQualityProvider.overrideWith((_, _) async => _residential),
         setupActionProvider.overrideWith(_RecordingSetupAction.new),

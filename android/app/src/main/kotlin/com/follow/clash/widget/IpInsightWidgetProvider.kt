@@ -22,12 +22,13 @@ class IpInsightWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray,
     ) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val score = prefs.getInt(KEY_SCORE, -1)
-        val grade = prefs.getString(KEY_GRADE, "待体检") ?: "待体检"
-        val ip = prefs.getString(KEY_IP, "打开 FlClash 体检") ?: "打开 FlClash 体检"
-        val meta = prefs.getString(KEY_META, "点击查看多源 IP 与 AI 报告") ?: ""
-        val aiSummary = prefs.getString(KEY_AI, "AI —") ?: "AI —"
-        val updated = prefs.getString(KEY_UPDATED, "") ?: ""
+        val current = prefs.getInt(KEY_SCHEMA, 0) == SNAPSHOT_SCHEMA
+        val score = if (current) prefs.getInt(KEY_SCORE, -1) else -1
+        val grade = if (current) prefs.getString(KEY_GRADE, null) else null
+        val ip = if (current) prefs.getString(KEY_IP, null) else null
+        val meta = if (current) prefs.getString(KEY_META, null) else null
+        val aiSummary = if (current) prefs.getString(KEY_AI, null) else null
+        val updated = if (current) prefs.getString(KEY_UPDATED, null) else null
 
         for (appWidgetId in appWidgetIds) {
             updateAppWidget(
@@ -35,23 +36,42 @@ class IpInsightWidgetProvider : AppWidgetProvider() {
                 appWidgetManager = appWidgetManager,
                 appWidgetId = appWidgetId,
                 score = score,
-                grade = grade,
-                ip = ip,
-                meta = meta,
-                aiSummary = aiSummary,
-                updated = updated,
+                grade = grade ?: "待体检",
+                ip = ip ?: "打开 FlClash 体检",
+                meta = meta ?: "点击查看多源 IP 与 AI 报告",
+                aiSummary = aiSummary ?: "AI —",
+                updated = updated ?: "",
             )
         }
     }
 
     companion object {
+        const val ACTION_REFRESH_WIDGET = "com.follow.clash.widget.ACTION_REFRESH_IP_INSIGHT"
+
         private const val PREFS_NAME = "flclash_ip_insight_widget"
+        private const val KEY_SCHEMA = "schema"
+        private const val SNAPSHOT_SCHEMA = 2
         private const val KEY_SCORE = "score"
         private const val KEY_GRADE = "grade"
         private const val KEY_IP = "ip"
         private const val KEY_META = "meta"
         private const val KEY_AI = "ai"
         private const val KEY_UPDATED = "updated"
+
+        fun redactCachedIp(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            if (prefs.contains(KEY_IP)) {
+                prefs.edit().putString(KEY_IP, "••••").apply()
+            }
+            refresh(context)
+        }
+
+        fun refresh(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, IpInsightWidgetProvider::class.java))
+            if (ids.isEmpty()) return
+            IpInsightWidgetProvider().onUpdate(context, manager, ids)
+        }
 
         fun updateFromFlutter(
             context: Context,
@@ -64,6 +84,7 @@ class IpInsightWidgetProvider : AppWidgetProvider() {
             val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
+                .putInt(KEY_SCHEMA, SNAPSHOT_SCHEMA)
                 .putInt(KEY_SCORE, score)
                 .putString(KEY_GRADE, grade)
                 .putString(KEY_IP, ip)
@@ -132,6 +153,19 @@ class IpInsightWidgetProvider : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             views.setOnClickPendingIntent(R.id.widget_root, pending)
+
+            val refreshIntent = Intent(context, MainActivity::class.java).apply {
+                action = ACTION_REFRESH_WIDGET
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val refreshPending = PendingIntent.getActivity(
+                context,
+                appWidgetId,
+                refreshIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending)
+
             appWidgetManager.updateAppWidget(appWidgetId, views)
         }
     }

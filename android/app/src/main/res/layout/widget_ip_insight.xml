@@ -64,6 +64,19 @@
                 android:textColor="#4ADE80"
                 android:textSize="11sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_refresh_btn"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/widget_score_badge"
+                android:contentDescription="Refresh IP Insight"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="#E2E8F0"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <TextView
