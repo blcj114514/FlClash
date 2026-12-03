@@ -31,7 +31,7 @@ var (
 	discordCountryPattern  = regexp.MustCompile(`"country_code"\s*:\s*"([^"]+)"`)
 	geminiRegionMarker     = `,2,1,200,"`
 	claudeBlockedRegions   = []string{"AF", "BY", "CN", "CU", "HK", "IR", "KP", "MO", "RU", "SY"}
-	geminiBlockedRegions   = []string{"CHN", "RUS", "BLR", "CUB", "IRN", "PRK", "SYR", "HKG", "MAC"}
+	geminiBlockedRegions   = []string{"CHN", "RUS", "BLR", "CUB", "IRN", "PRK", "SYR"}
 
 	// A playable episode runs past the small body cap; only its leading code is read.
 	bilibiliCodePattern = regexp.MustCompile(`^\s*\{\s*"code"\s*:\s*(-?\d+)`)
@@ -46,19 +46,8 @@ func firstSubmatch(pattern *regexp.Regexp, body string) string {
 }
 
 func checkClaude(env serviceEnv) ServiceCheckItem {
-	result := env.get("https://claude.ai/cdn-cgi/trace", serviceSmallMaxBody)
-	item := itemFrom(result)
-	if !answered(item, result) {
-		return item
-	}
-	region := normalizeRegion(traceValue(result.Body, "loc"))
-	if region == "" {
-		item.Status = serviceFailed
-		return item
-	}
-	item.Region = region
-	if slices.Contains(claudeBlockedRegions, region) {
-		item.Status = serviceUnsupportedRegion
+	item := claudeItem(env.get("https://claude.ai/cdn-cgi/trace", serviceSmallMaxBody))
+	if item.Status != serviceAvailable {
 		return item
 	}
 
@@ -75,6 +64,9 @@ func checkClaude(env serviceEnv) ServiceCheckItem {
 	})
 	apiItem := itemFrom(api)
 	if !answered(apiItem, api) {
+		if apiItem.Ip == "" {
+			apiItem.Ip = item.Ip
+		}
 		return apiItem
 	}
 	if item.Delay == 0 {
@@ -83,15 +75,37 @@ func checkClaude(env serviceEnv) ServiceCheckItem {
 	if len(item.Chains) == 0 {
 		item.Chains = apiItem.Chains
 	}
-	item.Status = classifyAnthropicApiStatus(api, region)
+	item.Status = classifyAnthropicApiStatus(api, item.Region)
+	return item
+}
+
+func claudeItem(result *ProbeResult) ServiceCheckItem {
+	item := itemFrom(result)
+	if !answered(item, result) {
+		return item
+	}
+	item.Ip = traceIp(result.Body)
+	region := normalizeRegion(traceValue(result.Body, "loc"))
+	if region == "" {
+		item.Status = serviceFailed
+		return item
+	}
+	item.Region = region
+	item.Status = serviceAvailable
+	if slices.Contains(claudeBlockedRegions, region) {
+		item.Status = serviceUnsupportedRegion
+	}
 	return item
 }
 
 func checkGemini(env serviceEnv) ServiceCheckItem {
-	result := env.scan("https://gemini.google.com", func(tail string) bool {
+	return geminiItem(env.scan("https://gemini.google.com", func(tail string) bool {
 		index := strings.Index(tail, geminiRegionMarker)
 		return index >= 0 && index+len(geminiRegionMarker)+3 <= len(tail)
-	})
+	}))
+}
+
+func geminiItem(result *ProbeResult) ServiceCheckItem {
 	item := itemFrom(result)
 	if !answered(item, result) {
 		return item
@@ -125,10 +139,7 @@ func checkChatGpt(env serviceEnv) ServiceCheckItem {
 		item.Status = chatGptIosStatus(ios)
 	}
 
-	trace := env.get("https://chat.openai.com/cdn-cgi/trace", serviceSmallMaxBody)
-	if traceItem := itemFrom(trace); answered(traceItem, trace) {
-		item.Region = normalizeRegion(traceValue(trace.Body, "loc"))
-	}
+	readChatGptTrace(&item, env.get("https://chat.openai.com/cdn-cgi/trace", serviceSmallMaxBody))
 
 	web := env.get("https://api.openai.com/compliance/cookie_requirements", serviceSmallMaxBody)
 	if webItem := itemFrom(web); answered(webItem, web) &&
@@ -136,6 +147,13 @@ func checkChatGpt(env serviceEnv) ServiceCheckItem {
 		item.Status = serviceUnsupportedRegion
 	}
 	return item
+}
+
+func readChatGptTrace(item *ServiceCheckItem, trace *ProbeResult) {
+	if traceItem := itemFrom(trace); answered(traceItem, trace) {
+		item.Region = normalizeRegion(traceValue(trace.Body, "loc"))
+		item.Ip = traceIp(trace.Body)
+	}
 }
 
 func chatGptIosStatus(result *ProbeResult) string {

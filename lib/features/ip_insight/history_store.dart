@@ -150,6 +150,8 @@ List<NodeHealthSummary> buildNodeHealthRankings(
 }
 
 class IpInsightHistoryStore {
+  Future<void> _writeChain = Future<void>.value();
+
   Future<File?> _file() async {
     try {
       final dir = await getApplicationSupportDirectory();
@@ -178,20 +180,23 @@ class IpInsightHistoryStore {
   Future<List<IpCheckHistoryEntry>> append(
     List<IpCheckHistoryEntry> existing,
     IpCheckHistoryEntry entry,
-  ) async {
+  ) {
     final next = [entry, ...existing];
     if (next.length > _maxHistoryEntries) {
       next.removeRange(_maxHistoryEntries, next.length);
     }
-    await _write(next);
-    return next;
+    return _enqueueWrite(() => _writeNow(next)).then((_) => next);
   }
 
-  Future<void> clear() async {
-    await _write(const []);
+  Future<void> clear() => _enqueueWrite(() => _writeNow(const []));
+
+  Future<void> _enqueueWrite(Future<void> Function() task) {
+    final run = _writeChain.then((_) => task(), onError: (_) => task());
+    _writeChain = run.catchError((_) {});
+    return run;
   }
 
-  Future<void> _write(List<IpCheckHistoryEntry> entries) async {
+  Future<void> _writeNow(List<IpCheckHistoryEntry> entries) async {
     try {
       final file = await _file();
       if (file == null) return;

@@ -176,5 +176,46 @@ void main() {
       });
       expect(unsupported.type, NatType.udpUnsupported);
     });
+
+    test('coalesces concurrent evaluations for the same IP', () async {
+      var ipPureCalls = 0;
+      final dio = Dio()
+        ..interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (req, handler) {
+              if (req.uri.host == 'my.ippure.com') {
+                ipPureCalls++;
+                Future<void>.delayed(const Duration(milliseconds: 25)).then((_) {
+                  handler.resolve(
+                    Response<String>(
+                      requestOptions: req,
+                      statusCode: 200,
+                      data:
+                          '{"ip":"203.0.113.9","countryCode":"US","isResidential":true,"fraudScore":3}',
+                    ),
+                  );
+                });
+                return;
+              }
+              handler.resolve(
+                Response<String>(
+                  requestOptions: req,
+                  statusCode: 200,
+                  data: '{"Status":3}',
+                ),
+              );
+            },
+          ),
+        );
+      final evaluator = IpInsightEvaluator(enableDiskCache: false);
+      final results = await Future.wait([
+        evaluator.evaluate(dio, '203.0.113.9', includeDnsbl: false),
+        evaluator.evaluate(dio, '203.0.113.9', includeDnsbl: false),
+      ]);
+      expect(ipPureCalls, 1);
+      expect(results[0].ip, '203.0.113.9');
+      expect(results[1].ip, '203.0.113.9');
+      dio.close();
+    });
   });
 }

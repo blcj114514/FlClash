@@ -35,7 +35,10 @@ class IpInsightEvaluator {
 
   final _cache = <String, IpInsightReport>{};
   final _rateLimitUntil = <IpInsightSource, DateTime>{};
+  final _inFlight = <String, Future<IpInsightReport>>{};
   Future<void>? _diskLoad;
+  Future<void>? _persistInFlight;
+  var _persistPending = false;
 
   /// Builds a deterministic cache key incorporating IP + BYOK key fingerprint
   /// so changing BYOK keys never returns stale pre-BYOK reports.
@@ -75,20 +78,51 @@ class IpInsightEvaluator {
     } catch (_) {}
   }
 
+  void _schedulePersistDiskCache() {
+    if (!enableDiskCache) return;
+    if (_persistInFlight != null) {
+      _persistPending = true;
+      return;
+    }
+    _persistInFlight = _drainPersistDiskCache();
+  }
+
+  Future<void> _drainPersistDiskCache() async {
+    try {
+      do {
+        _persistPending = false;
+        await _persistDiskCache();
+      } while (_persistPending);
+    } finally {
+      _persistInFlight = null;
+    }
+  }
+
+  List<MapEntry<String, IpInsightReport>> _pruneMemoryCache(DateTime now) {
+    _cache.removeWhere((_, report) => now.difference(report.checkedAt) > cacheTtl);
+    final valid = _cache.entries.toList()
+      ..sort((a, b) => b.value.checkedAt.compareTo(a.value.checkedAt));
+    if (valid.length > _maxDiskCacheEntries) {
+      for (final stale in valid.skip(_maxDiskCacheEntries)) {
+        _cache.remove(stale.key);
+      }
+      return valid.sublist(0, _maxDiskCacheEntries);
+    }
+    return valid;
+  }
+
   Future<void> _persistDiskCache() async {
     if (!enableDiskCache) return;
     try {
-      final now = DateTime.now();
-      final valid =
-          _cache.entries
-              .where((e) => now.difference(e.value.checkedAt) <= cacheTtl)
-              .toList()
-            ..sort((a, b) => b.value.checkedAt.compareTo(a.value.checkedAt));
-      final trimmed = valid.take(_maxDiskCacheEntries);
+      final trimmed = _pruneMemoryCache(DateTime.now());
+      final prefs = await SharedPreferences.getInstance();
+      if (trimmed.isEmpty) {
+        await prefs.remove(_diskCachePrefsKey);
+        return;
+      }
       final payload = <String, dynamic>{
         for (final entry in trimmed) entry.key: entry.value.toJson(),
       };
-      final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_diskCachePrefsKey, jsonEncode(payload));
     } catch (_) {}
   }
@@ -127,17 +161,11 @@ class IpInsightEvaluator {
     if (ip == null) {
       _cache.clear();
       _rateLimitUntil.clear();
-      if (enableDiskCache) {
-        unawaited(() async {
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.remove(_diskCachePrefsKey);
-          } catch (_) {}
-        }());
-      }
+      _inFlight.clear();
+      _schedulePersistDiskCache();
     } else {
       _cache.removeWhere((key, _) => key.startsWith('$ip|'));
-      unawaited(_persistDiskCache());
+      _schedulePersistDiskCache();
     }
   }
 
@@ -188,48 +216,70 @@ class IpInsightEvaluator {
       if (hit != null) return hit;
     }
 
-    final activeSources = <IpInsightSource>[
-      for (final source in IpInsightSource.values)
-        if (!source.requiresKey ||
-            (source == IpInsightSource.abuseIpDb && trimmedAbuse.isNotEmpty) ||
-            (source == IpInsightSource.ipqs && trimmedIpqs.isNotEmpty))
-          source,
-    ];
-
-    final verdictsFuture = Future.wait([
-      for (final source in activeSources)
-        _probeSource(
-          dio,
-          source,
-          ip,
-          abuseIpDbKey: trimmedAbuse,
-          ipqsKey: trimmedIpqs,
-          core: core,
-          proxyName: proxyName,
-          cancelToken: cancelToken,
-        ),
-    ]);
-
-    final dnsblFuture = includeDnsbl && !ip.contains(':')
-        ? runDnsblCheck(dio, ip, timeout: timeout, cancelToken: cancelToken)
-        : Future<DnsblReport?>.value(null);
-
-    final results = await Future.wait([verdictsFuture, dnsblFuture]);
-    if (cancelToken?.cancelError case final error?) throw error;
-    final verdicts = results[0] as List<IpSourceVerdict>;
-    final dnsbl = results[1] as DnsblReport?;
-
-    final report = evaluateIpInsight(
-      ip: ip,
-      verdicts: verdicts,
-      dnsbl: dnsbl,
-      checkedAt: DateTime.now(),
-    );
-    if (report.succeededSourceCount > 0) {
-      _cache[cacheKey] = report;
-      unawaited(_persistDiskCache());
+    final flightKey = !forceRefresh && cancelToken == null
+        ? '$cacheKey|${proxyName ?? ''}'
+        : null;
+    if (flightKey != null) {
+      final existing = _inFlight[flightKey];
+      if (existing != null) return existing;
     }
-    return report;
+
+    Future<IpInsightReport> runEvaluation() async {
+      final activeSources = <IpInsightSource>[
+        for (final source in IpInsightSource.values)
+          if (!source.requiresKey ||
+              (source == IpInsightSource.abuseIpDb && trimmedAbuse.isNotEmpty) ||
+              (source == IpInsightSource.ipqs && trimmedIpqs.isNotEmpty))
+            source,
+      ];
+
+      final verdictsFuture = Future.wait([
+        for (final source in activeSources)
+          _probeSource(
+            dio,
+            source,
+            ip,
+            abuseIpDbKey: trimmedAbuse,
+            ipqsKey: trimmedIpqs,
+            core: core,
+            proxyName: proxyName,
+            cancelToken: cancelToken,
+          ),
+      ]);
+
+      final dnsblFuture = includeDnsbl && !ip.contains(':')
+          ? runDnsblCheck(dio, ip, timeout: timeout, cancelToken: cancelToken)
+          : Future<DnsblReport?>.value(null);
+
+      final results = await Future.wait([verdictsFuture, dnsblFuture]);
+      if (cancelToken?.cancelError case final error?) throw error;
+      final verdicts = results[0] as List<IpSourceVerdict>;
+      final dnsbl = results[1] as DnsblReport?;
+
+      final report = evaluateIpInsight(
+        ip: ip,
+        verdicts: verdicts,
+        dnsbl: dnsbl,
+        checkedAt: DateTime.now(),
+      );
+      if (report.succeededSourceCount > 0) {
+        _cache[cacheKey] = report;
+        _pruneMemoryCache(DateTime.now());
+        _schedulePersistDiskCache();
+      }
+      return report;
+    }
+
+    if (flightKey == null) return runEvaluation();
+    final future = runEvaluation();
+    _inFlight[flightKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlight[flightKey], future)) {
+        unawaited(_inFlight.remove(flightKey));
+      }
+    }
   }
 
   /// Applies a live route signal without persisting it as IP reputation.
@@ -857,13 +907,34 @@ IpSourceVerdict _parseIpApiIs(
   );
 }
 
+final _scamalyticsScoreJsonRe = RegExp(r'"score"\s*:\s*"?(\d{1,3})"?');
+final _scamalyticsScoreTextRe = RegExp(
+  r'Fraud Score:\s*(\d{1,3})',
+  caseSensitive: false,
+);
+final _scamalyticsRiskRe = RegExp(r'"risk"\s*:\s*"([^"]+)"');
+final _scamalyticsProxyRe = RegExp(
+  r'Anonymizing VPN.*?yes|Public Proxy.*?yes',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _scamalyticsTorRe = RegExp(
+  r'Tor Exit Node.*?yes',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _scamalyticsServerRe = RegExp(
+  r'Server.*?yes',
+  caseSensitive: false,
+  dotAll: true,
+);
+final _abuserRatioRe = RegExp(r'([0-9]*\.?[0-9]+)');
+final _asnDigitsRe = RegExp(r'\d+');
+
 IpSourceVerdict _parseScamalyticsHtml(String html, {required int latencyMs}) {
   final scoreMatch =
-      RegExp(r'"score"\s*:\s*"?(\d{1,3})"?').firstMatch(html) ??
-      RegExp(
-        r'Fraud Score:\s*(\d{1,3})',
-        caseSensitive: false,
-      ).firstMatch(html);
+      _scamalyticsScoreJsonRe.firstMatch(html) ??
+      _scamalyticsScoreTextRe.firstMatch(html);
   if (scoreMatch == null) {
     return IpSourceVerdict(
       source: IpInsightSource.scamalytics,
@@ -872,24 +943,10 @@ IpSourceVerdict _parseScamalyticsHtml(String html, {required int latencyMs}) {
     );
   }
   final score = int.tryParse(scoreMatch.group(1) ?? '')?.clamp(0, 100);
-  final riskLabel = RegExp(
-    r'"risk"\s*:\s*"([^"]+)"',
-  ).firstMatch(html)?.group(1);
-  final isProxy = RegExp(
-    r'Anonymizing VPN.*?yes|Public Proxy.*?yes',
-    caseSensitive: false,
-    dotAll: true,
-  ).hasMatch(html);
-  final isTor = RegExp(
-    r'Tor Exit Node.*?yes',
-    caseSensitive: false,
-    dotAll: true,
-  ).hasMatch(html);
-  final isHosting = RegExp(
-    r'Server.*?yes',
-    caseSensitive: false,
-    dotAll: true,
-  ).hasMatch(html);
+  final riskLabel = _scamalyticsRiskRe.firstMatch(html)?.group(1);
+  final isProxy = _scamalyticsProxyRe.hasMatch(html);
+  final isTor = _scamalyticsTorRe.hasMatch(html);
+  final isHosting = _scamalyticsServerRe.hasMatch(html);
 
   return IpSourceVerdict(
     source: IpInsightSource.scamalytics,
@@ -931,7 +988,7 @@ IpNetworkKind? _declaredKind(String? raw) {
 
 double? _parseAbuserScore(String? raw) {
   if (raw == null || raw.isEmpty) return null;
-  final match = RegExp(r'([0-9]*\.?[0-9]+)').firstMatch(raw);
+  final match = _abuserRatioRe.firstMatch(raw);
   if (match == null) return null;
   return double.tryParse(match.group(1)!);
 }
@@ -957,7 +1014,7 @@ int? _asn(Object? value) {
   final parsed = switch (value) {
     final int n => n,
     final String s => int.tryParse(
-      RegExp(r'\d+').firstMatch(s)?.group(0) ?? '',
+      _asnDigitsRe.firstMatch(s)?.group(0) ?? '',
     ),
     _ => null,
   };

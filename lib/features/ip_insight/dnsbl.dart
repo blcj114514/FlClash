@@ -173,12 +173,14 @@ Future<DnsblZoneResult> _queryDnsblZone(
   return (listed: false, returnCode: null, error: true);
 }
 
+final _ipv4OctetPattern = RegExp(r'^(0|[1-9][0-9]{0,2})$');
+
 List<int>? _parseIpv4Octets(String ip) {
   final parts = ip.trim().split('.');
   if (parts.length != 4) return null;
   final out = <int>[];
   for (final p in parts) {
-    if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(p)) return null;
+    if (!_ipv4OctetPattern.hasMatch(p)) return null;
     final v = int.tryParse(p);
     if (v == null || v < 0 || v > 255) return null;
     out.add(v);

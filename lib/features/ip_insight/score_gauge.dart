@@ -133,18 +133,20 @@ class _PurityScoreGaugeState extends State<PurityScoreGauge>
           builder: (context, child) {
             return SizedBox.square(
               dimension: size,
-              child: CustomPaint(
-                painter: _ScoreRingPainter(
-                  progress: paintProgress,
-                  trackColor: trackColor,
-                  accentColor: accent,
-                  highlightColor: highlight,
-                  innerTint: innerTint,
-                  strokeWidth: strokeWidth,
-                  loading: loading && score == null,
-                  spinPhase: _spin.value,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _ScoreRingPainter(
+                    progress: paintProgress,
+                    trackColor: trackColor,
+                    accentColor: accent,
+                    highlightColor: highlight,
+                    innerTint: innerTint,
+                    strokeWidth: strokeWidth,
+                    loading: loading && score == null,
+                    spinPhase: _spin.value,
+                  ),
+                  child: child,
                 ),
-                child: child,
               ),
             );
           },

@@ -14,6 +14,67 @@ import 'package:prism_ui/shapes/shapes.dart';
 
 import 'card.dart';
 
+typedef _CategoryStats = ({int available, int checked, int total});
+
+@immutable
+class _CardServiceSummary {
+  const _CardServiceSummary({
+    required this.ai,
+    required this.streaming,
+    required this.general,
+    required this.aiLoading,
+  });
+
+  final _CategoryStats ai;
+  final _CategoryStats streaming;
+  final _CategoryStats general;
+  final bool aiLoading;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CardServiceSummary &&
+      other.ai == ai &&
+      other.streaming == streaming &&
+      other.general == general &&
+      other.aiLoading == aiLoading;
+
+  @override
+  int get hashCode => Object.hash(ai, streaming, general, aiLoading);
+}
+
+_CategoryStats _computeCategoryStats(
+  RoutedProbeState<ServiceTarget, ServiceCheck> state,
+  ToolCategory category,
+) {
+  var available = 0;
+  var checked = 0;
+  for (final target in category.targets) {
+    final check = state.entryOf(target).value;
+    if (check != null) {
+      checked++;
+      if (check.status == ServiceProbeStatus.available) {
+        available++;
+      }
+    }
+  }
+  return (
+    available: available,
+    checked: checked,
+    total: category.targets.length,
+  );
+}
+
+_CardServiceSummary _selectCardServiceSummary(
+  RoutedProbeState<ServiceTarget, ServiceCheck> state,
+) {
+  return _CardServiceSummary(
+    ai: _computeCategoryStats(state, ToolCategory.ai),
+    streaming: _computeCategoryStats(state, ToolCategory.streaming),
+    general: _computeCategoryStats(state, ToolCategory.general),
+    aiLoading: ToolCategory.ai.targets.any(state.isLoading),
+  );
+}
+
 /// Native FlClash Dashboard widget presenting multi-source IP quality score,
 /// IP attributes (Residential/Business/IDC, Native/Broadcast), Leak/Link status,
 /// AI Guard status, and grouped AI/Streaming/General tool unlock summaries.
@@ -35,18 +96,19 @@ class IpInsightCard extends ConsumerWidget {
       ),
     );
     final routeReady = ref.watch(ipInsightRouteReadyProvider);
-    final serviceState = ref.watch(serviceStatusProvider);
+    final serviceSummary = ref.watch(
+      serviceStatusProvider.select(_selectCardServiceSummary),
+    );
     final hideIp = ref.watch(
       appSettingProvider.select((state) => state.hideIp),
     );
     final report = insight.report;
 
-    final anyAiLoading = ToolCategory.ai.targets.any(serviceState.isLoading);
     final loading =
         insight.isEvaluating ||
         insight.isCheckingLeak ||
         insight.isCheckingLink ||
-        anyAiLoading;
+        serviceSummary.aiLoading;
 
     final chip = report != null && report.hasScore
         ? DashboardChip(
@@ -73,7 +135,7 @@ class IpInsightCard extends ConsumerWidget {
 
     final body = _IpInsightSummary(
       insight: insight,
-      serviceState: serviceState,
+      serviceSummary: serviceSummary,
       hideIp: hideIp,
       compact: compact,
       mobile: mobile,
@@ -143,24 +205,26 @@ class IpInsightCard extends ConsumerWidget {
       child: Stack(
         children: [
           Positioned.fill(
-            child: ClipPath(
-              clipper: ShapeBorderClipper(
-                shape: AppShape.all(dashboardCardRadius(density)),
-                textDirection: Directionality.of(context),
-              ),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  PositionedDirectional(
-                    end: compact ? -42 : -48,
-                    top: compact ? -54 : -60,
-                    child: ShapeBadge(
-                      shape: MaterialShapes.cookie12Sided,
-                      color: decoTint,
-                      size: compact ? 156 : 188,
+            child: RepaintBoundary(
+              child: ClipPath(
+                clipper: ShapeBorderClipper(
+                  shape: AppShape.all(dashboardCardRadius(density)),
+                  textDirection: Directionality.of(context),
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    PositionedDirectional(
+                      end: compact ? -42 : -48,
+                      top: compact ? -54 : -60,
+                      child: ShapeBadge(
+                        shape: MaterialShapes.cookie12Sided,
+                        color: decoTint,
+                        size: compact ? 156 : 188,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -174,7 +238,7 @@ class IpInsightCard extends ConsumerWidget {
 class _IpInsightSummary extends StatelessWidget {
   const _IpInsightSummary({
     required this.insight,
-    required this.serviceState,
+    required this.serviceSummary,
     required this.hideIp,
     required this.compact,
     required this.mobile,
@@ -182,7 +246,7 @@ class _IpInsightSummary extends StatelessWidget {
   });
 
   final IpInsightState insight;
-  final RoutedProbeState<ServiceTarget, ServiceCheck> serviceState;
+  final _CardServiceSummary serviceSummary;
   final bool hideIp;
   final bool compact;
   final bool mobile;
@@ -198,9 +262,9 @@ class _IpInsightSummary extends StatelessWidget {
     final link = insight.linkReport;
     final gaugeSize = mobile ? 68.0 : (compact ? 52.0 : 60.0);
 
-    final aiStats = _categoryStats(serviceState, ToolCategory.ai);
-    final mediaStats = _categoryStats(serviceState, ToolCategory.streaming);
-    final generalStats = _categoryStats(serviceState, ToolCategory.general);
+    final aiStats = serviceSummary.ai;
+    final mediaStats = serviceSummary.streaming;
+    final generalStats = serviceSummary.general;
 
     final summaryRow = Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -427,28 +491,6 @@ class _IpInsightSummary extends StatelessWidget {
       report.fromCache ? strings.cachedTag : strings.liveTag,
     ];
     return parts.join(' · ');
-  }
-
-  ({int available, int checked, int total}) _categoryStats(
-    RoutedProbeState<ServiceTarget, ServiceCheck> state,
-    ToolCategory category,
-  ) {
-    var available = 0;
-    var checked = 0;
-    for (final target in category.targets) {
-      final check = state.entryOf(target).value;
-      if (check != null) {
-        checked++;
-        if (check.status == ServiceProbeStatus.available) {
-          available++;
-        }
-      }
-    }
-    return (
-      available: available,
-      checked: checked,
-      total: category.targets.length,
-    );
   }
 }
 
